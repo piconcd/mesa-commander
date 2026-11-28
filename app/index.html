@@ -17826,6 +17826,245 @@ Object.assign(XTEXT, {
   l15Destiny: () => 'Moler tanto como su fuerza; esta Aura a la mano y una criatura molida al campo', l15Recruit: o => `Buscar cartas de ${o.f} y ponerlas encima`, l15Druid: () => 'Cada jugador puede elegir un artefacto/encantamiento tuyo no: se destruyen', l15Coup: () => 'Cuatro de energía; puedes pagar su valor para ganar el control',
   l15Pia: () => 'Pagar energía: Nalaar Aetherjet X/X', l15PumpSacMv: () => '+X/+0 (valor del encantamiento sacrificado)', l15CtrPlayer: () => 'Un contador +1/+1 en cada criatura de un jugador', l15Pain: o => `${o.n} de daño a otro jugador`, l15Rona: () => 'El controlador de la fuente exilia una carta al azar: puedes jugarla'
 });
+/* =====================================================================
+   Tanda 16 (the decks of Picón CD): face-down permanents.
+   A face-down permanent keeps its card but takes the definition «Carta boca abajo» (a 2/2 creature with no name,
+   colour, types or abilities; with disguise it has ward {2}). It remembers what it really is (c.l16Real). It shows its
+   real card only to the person who controls it. It turns face up for its morph / megamorph / disguise cost or, if it
+   was manifested and it's a creature card, for its mana cost (an ability that any person can use when they could
+   cast an instant, including in response); then it's the real card again and its «when ~ is turned face up» abilities
+   trigger. When it leaves the battlefield it's the real card again.
+   · Casting a card with morph, megamorph or disguise face down for {3} (menu of the card in your hand; bots too).
+   · Manifest, manifest dread (and the cards that care: Paranormal Analyst, They Came from the Pipes, Threats Around
+     Every Corner, Curator Beastie, Glitch Interpreter, Zimone), turning creatures face down (Ixidron), «face down as a
+     Forest land» (Yedora), exiling a face-down permanent face up to play it (Primordial Mist), Whisperwood Elemental.
+   ===================================================================== */
+const L16_FD = 'Carta boca abajo', L16_FDW = 'Carta boca abajo (disfraz)', L16_FDF = 'Bosque boca abajo';
+function l16Def(name) {
+  if (!G.defs[name]) {
+    const o = name === L16_FDF ? { name, mana_cost: '', cmc: 0, type_line: 'Land — Forest', oracle_text: '({T}: Add {G}.)', colors: [], ci: [], kw: [] }
+      : { name, mana_cost: '', cmc: 0, type_line: 'Creature', oracle_text: name === L16_FDW ? 'Ward {2}' : '', power: '2', toughness: '2', colors: [], ci: [], kw: [] };
+    G.defs[name] = mkDef(o);
+  }
+  return name;
+}
+const l16FD = c => !!(c && c.l16Real);
+const l16Real = c => (c && c.l16Real ? G.defs[c.l16Real] : null);
+function l16TurnDown(c, how, opts = {}) {
+  if (!c || c.l16Real || c.token) return false;
+  c.l16Real = c.n; c.l16How = how; c.l16Mega = !!opts.mega;
+  c.n = l16Def(opts.forest ? L16_FDF : opts.disguise ? L16_FDW : L16_FD);
+  return true;
+}
+function l16Restore(c) { if (!c || !c.l16Real) return; c.n = c.l16Real; c.l16Real = null; c.l16How = null; c.l16Mega = false; }
+// turning face up: what it costs
+function l16UpCost(c) {
+  const real = l16Real(c); if (!real || c.l16How === 'forest') return null;
+  const a = abOf(real);
+  if (a.l16Morph) return Object.assign({ how: a.l16Morph.disguise ? 'disguise' : 'morph' }, a.l16Morph);
+  if (c.l16How === 'manifest' && /\bcreature\b/i.test(real.type_line || '')) { const pc = parseCost(real.mana_cost || ''); return { generic: pc.generic, pips: pc.pips, text: (real.mana_cost || '{0}').toUpperCase(), how: 'manifest' }; }
+  return null;
+}
+function l16UpAct(c) {
+  const k = l16UpCost(c); if (!k) return null;
+  return x26PlainAct({ generic: k.generic, pips: k.pips, sacOther: k.sacOther || null, x26NoBot: true, x26c: {}, x26key: 0, l16Up: true, ops: [{ k: 'l16Up', mega: !!k.mega }], text: `Poner boca arriba (${k.text})` });
+}
+{ const _ga16 = grantedActs; grantedActs = function (c) { const out = _ga16.apply(this, arguments); try { if (G && c && c.zone === 'bf' && l16FD(c)) { const a = l16UpAct(c); if (a) return out.concat([a]); } } catch (e) { console.error(e); } return out; }; }
+function l16TurnUp(c, opts = {}) {
+  if (!c || c.zone !== 'bf' || !c.l16Real) return false;
+  const mega = c.l16Mega || opts.mega; l16Restore(c); recomputeMods();
+  log(`${pn(c.ctl)} pone boca arriba ${cn(c)}.`, 't');
+  if (mega) { addCounters(c, 1, 'p1', true); log(`${cn(c)} recibe un contador +1/+1 (megamorph).`); }
+  const a = AB(c);
+  if (a.l16AuraUp && isType(c, 'aura')) trigger(c, [{ k: 'l16AuraAttach' }]);
+  if (a.l16FaceUp && a.l16FaceUp.length) trigger(c, a.l16FaceUp);
+  for (const x of permsOf(c.ctl)) { const ax = AB(x); if (ax.l16AnyUp && ax.l16AnyUp.length) trigger(x, ax.l16AnyUp, { entered: c }); }
+  return true;
+}
+// leaving the battlefield or a spell that does not resolve: the real card again
+{ const _mc16 = moveCard; moveCard = function (c, to, opts) {
+  const was = c && c.zone; const fd = !!(c && c.l16Real); const whisper = !!(G && c && was === 'bf' && to === 'gy' && isCreature(c) && c.l16WhT === G.turnsTaken && !c.token);
+  const r = _mc16.apply(this, arguments);
+  try { if (fd && was === 'bf' && c.zone !== 'bf') l16Restore(c); if (whisper && c.zone === 'gy') { const s = c.ctl != null ? c.ctl : c.owner; setTimeout0(() => l16ManifestTop(s, true)); } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _cs16 = castSpell; castSpell = async function (s, c) { let r; try { r = __R(ME, G, await _cs16.apply(this, arguments)); } finally { try { if (c && c.l16Real && c.zone !== 'bf' && c.zone !== 'stack') l16Restore(c); } catch (e) { console.error(e); } } return r; }; }
+// the controller sees what it really is
+{ const _ch16 = cardHTML; cardHTML = function (c, opts) {
+  const r = _ch16.apply(this, arguments);
+  try { if (G && c && c.l16Real && c.zone === 'bf' && (c.ctl === ME || c.owner === ME)) { const real = l16Real(c); const b = `<span class="bdg gct" title="Boca abajo: solo tú la ves">👁 ${esc(real ? real.name : '?')}</span>`; const i = r.indexOf('<span class="bdg'); return i >= 0 ? r.slice(0, i) + b + r.slice(i) : r; } } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- casting face down for {3} ---------- */
+function l16CanFD(c) { return !!(c && c.zone === 'hand' && abOf(D(c)).l16Morph && !c.l16Real); }
+function l16CastFDPrep(c) { const m = abOf(D(c)).l16Morph; c.xVal = 0; c.kicked = false; l16TurnDown(c, m.disguise ? 'disguise' : 'morph', { mega: !!m.mega, disguise: !!m.disguise }); }
+async function l16CastFD(c) {
+  closeMenu(); if (!G || UI.busy || !l16CanFD(c)) return;
+  if (!sorcTiming(ME) && !isInstantSpeed(c)) { toast('Es de velocidad de conjuro: lánzala en tu fase principal con la pila vacía.'); return; }
+  const sol = solve(ME, { generic: 3, pips: [] }); if (!sol) { toast('Necesitas {3} para lanzarla boca abajo.'); return; }
+  pushUndo(); pay(ME, sol); l16CastFDPrep(c); log(`${pn(ME)} lanza una carta boca abajo.`);
+  UI.busy = true; const n0 = UI.prompts.length;
+  try { __R(ME, G, await castSpell(ME, c, { free: true })); __R(ME, G, await resolveNewPrompts(n0)); } catch (e) { if (e !== ABORT) console.error(e); } finally { UI.busy = false; sba(); render(); }
+}
+{ const _om16 = openMenu; openMenu = function (x, y, head, items, anchor) {
+  try { const c = G && G.l15Menu; if (l16CanFD(c) && c.owner === ME && Array.isArray(items)) items.unshift({ label: 'Lanzar boca abajo por {3} (criatura 2/2)', fn: () => l16CastFD(c) }); } catch (e) { console.error(e); }
+  return _om16.apply(this, arguments);
+}; }
+// bots: cast face down what they cannot pay; turn face up what they can
+async function l16Bot(s) {
+  const p = G.p[s];
+  for (const c of l15Hand(s).filter(l16CanFD)) {
+    if (G.over || p.dead || !sorcTiming(s)) break;
+    if (solve(s, fullCost(c, s))) continue;
+    const sol = solve(s, { generic: 3, pips: [] }); if (!sol) break;
+    pay(s, sol); l16CastFDPrep(c); log(`${pn(s)} lanza una carta boca abajo.`);
+    __R(ME, G, await castSpell(s, c, { free: true })); sba(); render();
+  }
+  for (const c of permsOf(s).filter(l16FD)) {
+    if (G.over || p.dead) break;
+    const real = l16Real(c); const k = l16UpCost(c); if (!k || !real) continue;
+    if ((abOf(real).l16FaceUp || []).some(o => ['l16CounterStack', 'l16Kheru'].includes(o.k))) continue;
+    if (k.sacOther && !permsOf(s).some(y => y !== c && isCreature(y) && value(y) < 3)) continue;
+    const sol = solve(s, { generic: k.generic, pips: k.pips }); if (!sol) continue;
+    pay(s, sol);
+    if (k.sacOther) { const v = bestBy(permsOf(s).filter(y => y !== c && isCreature(y)), y => -value(y)); if (v) { log(`${pn(s)} sacrifica ${cn(v)}.`); sacrifice(v); } }
+    l16TurnUp(c); sba(); render(); __R(ME, G, await step(spd() * 0.3));
+  }
+}
+{ const _bm16 = botMain; botMain = async function (s, phase) { try { __R(ME, G, await l16Bot(s)); } catch (e) { if (e === ABORT) throw e; console.error(e); } return _bm16.apply(this, arguments); }; }
+
+/* ---------- manifest, manifest dread ---------- */
+function l16Manifest(s, c, quiet) { if (!c) return null; l16TurnDown(c, 'manifest'); moveCard(c, 'bf', { ctl: s }); if (c.zone !== 'bf') { l16Restore(c); return null; } if (!quiet) log(`${pn(s)} manifiesta una carta (2/2 boca abajo).`); return c; }
+function l16ManifestTop(s, quiet) { const id = G.p[s].lib[0]; if (id == null || !alive(s)) return null; return l16Manifest(s, G.cards[id], quiet); }
+function l16DreadDo(s, keep, other) { const m = l16Manifest(s, keep, true); if (other) moveCard(other, 'gy'); log(`${pn(s)} manifiesta pavor: una carta boca abajo${other ? ` y ${cn(other)} al cementerio` : ''}.`); if (other && other.zone === 'gy') for (const x of permsOf(s)) if (AB(x).l16Analyst) trigger(x, [{ k: 'l16ToHand', id: other.id }]); return m; }
+function l16DreadBot(s) { const top = l13Dig(s, 2); if (!top.length) return; const keep = bestBy(top, c => (/\bcreature\b/i.test(D(c).type_line || '') ? 10 : 0) + value(c)) || top[0]; l16DreadDo(s, keep, top.find(c => c !== keep) || null); }
+async function l16DreadHuman(s, title) { const top = l13Dig(s, 2); if (!top.length) return; let keep = top.length === 1 ? top[0] : null; for (let k = 0; !keep && k < 40; k++) keep = __R(ME, G, await pickFromList(top, `${title}: elige la carta que manifiestas (la otra va al cementerio)`)); keep = keep || top[0]; l16DreadDo(s, keep, top.find(c => c !== keep) || null); }
+// entering face down, colorless creatures with extra counters, Ixidron
+{ const _oe16 = onEnter; onEnter = function (c) {
+  try {
+    if (G && c && c.zone === 'bf' && !c.l16Real && AB(c).l16Ixidron) { let n = 0; for (const x of permsAll().filter(y => y !== c && isCreature(y) && !y.token)) if (l16TurnDown(x, 'ixidron')) n++; recomputeMods(); if (n) log(`${cn(c)} pone boca abajo ${n} criatura${n > 1 ? 's' : ''}.`, 'bad'); }
+  } catch (e) { console.error(e); }
+  const r = _oe16.apply(this, arguments);
+  try {
+    if (G && c && c.zone === 'bf') {
+      if (isCreature(c) && !(D(c).colors || []).length) { const k = permsOf(c.ctl).filter(x => AB(x).l16Colorless2).length; if (k) { addCounters(c, 2 * k, 'p1', true); log(`${cn(c)} entra con ${2 * k} contadores +1/+1 adicionales.`); } }
+      if (c.l16Real) for (const x of permsOf(c.ctl)) { const a = AB(x); if (a.l16FDEnter && (isCreature(c) || a.l16FDEnterAny)) trigger(x, a.l16FDEnter); }
+    }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+// «face-down creatures you control get +0/+1»; Ixidron's power and toughness
+{ const _rm16 = recomputeMods; recomputeMods = function () { const r = _rm16.apply(this, arguments); try { if (!G) return r; for (const x of permsAll()) { const k = AB(x).l16FDBoost; if (k) for (const c of permsOf(x.ctl)) if (c.l16Real && isCreature(c)) { const M = c.mods || (c.mods = newMods()); M.p += k[0]; M.t += k[1]; } } } catch (e) { console.error(e); } return r; }; }
+{ const _cs16b = countSpec; countSpec = function (spec, c) { if (/^(?:the number of )?face-down creatures on the battlefield$/.test(String(spec || '').toLowerCase().replace(/\.$/, '').trim())) return permsAll().filter(x => x.l16Real && isCreature(x)).length; return _cs16b.apply(this, arguments); }; }
+// Glitch Interpreter: one or more colorless creatures you control deal combat damage to a player
+{ const _cd16 = combatDamage; combatDamage = function (attacks) {
+  const life0 = G ? G.p.map(p => p.life) : []; const r = _cd16.apply(this, arguments);
+  try { const seats = new Set(); for (const a of attacks || []) { const c = G.cards[a.id]; if (c && typeof a.to === 'number' && G.p[a.to] && life0[a.to] > G.p[a.to].life && isCreature(c) && !(D(c).colors || []).length) seats.add(c.ctl); } for (const s of seats) for (const x of permsOf(s)) if (AB(x).l16GlitchDraw) trigger(x, [{ k: 'draw', n: 1 }]); } catch (e) { console.error(e); }
+  return r;
+}; }
+// Primordial Mist: «exile a face-down permanent you control face up»
+X26_COST.unshift([/^exile a face-down permanent you control face up$/, () => ({ k: 'exileFD' })]);
+{ const _lb16 = x26XcLabel; x26XcLabel = function (x) { if (x.k === 'exileFD') return 'exiliar boca arriba un permanente tuyo boca abajo'; return _lb16.apply(this, arguments); }; }
+{ const _ls16 = x26XcList; x26XcList = function (x, s, c) { if (x.k === 'exileFD') return permsOf(s).filter(l16FD); return _ls16.apply(this, arguments); }; }
+{ const _ck16 = x26XcCheck; x26XcCheck = function (act, c, s) { for (const x of act.xc || []) if (x.k === 'exileFD' && !permsOf(s).some(l16FD)) return 'No controlas ningún permanente boca abajo.'; return _ck16.apply(this, arguments); }; }
+function l16ExileFD(s, y, paid) { if (!y) return; moveCard(y, 'exile'); if (y.zone === 'exile') { paid.l16Ex = y.id; log(`${pn(s)} exilia boca arriba ${cn(y)}.`); } }
+{ const _pb16 = x26XcPayBot; x26XcPayBot = function (act, c, s) { const r = _pb16.apply(this, arguments); for (const x of act.xc || []) if (x.k === 'exileFD') { l16ExileFD(s, bestBy(permsOf(s).filter(l16FD), y => { const real = l16Real(y); return real && !/\bland\b/i.test(real.type_line || '') ? (real.cmc || 0) : -1; }), r); G.l16Ex = r.l16Ex; } return r; }; }
+{ const _ph16 = x26XcPayHuman; x26XcPayHuman = async function (act, c) { const plan = __R(ME, G, await _ph16.apply(this, arguments)); if (!plan) return plan; for (const p of plan) if (p[0].k === 'exileFD') { const lst = permsOf(ME).filter(l16FD); const y = lst.length === 1 ? lst[0] : __R(ME, G, await pickFromList(lst, 'Elige el permanente boca abajo que exilias boca arriba')); if (!y) return null; p[1] = [y]; } return plan; }; }
+{ const _ap16 = x26XcApply; x26XcApply = function (plan, act, c, s) { const r = _ap16.apply(this, arguments); for (const [x, ys] of plan) if (x.k === 'exileFD') { l16ExileFD(s, ys[0], r); G.l16Ex = r.l16Ex; } return r; }; }
+
+/* ---------- lines ---------- */
+function l16Line(a, l, PE) {
+  let m; const t = l.replace(/\s+([.,])/g, '$1').replace(/\s{2,}/g, ' ').replace(/\.$/, '').trim();
+  if ((m = t.match(/^(morph|megamorph|disguise)(?: |—)((?:\{[^}]+\})+|sacrifice another creature)$/))) {
+    const sac = /^sacrifice another creature$/.test(m[2]); const pc = sac ? { generic: 0, pips: [] } : parseCost(m[2]);
+    a.l16Morph = { generic: pc.generic, pips: pc.pips, text: sac ? 'sacrificar otra criatura' : m[2].toUpperCase(), mega: m[1] === 'megamorph', disguise: m[1] === 'disguise', sacOther: sac ? 'creature' : null };
+    return x26Trig(a, { ev: 'l16flag' });
+  }
+  if ((m = t.match(/^when ~ is turned face up, (.+)$/))) { const ops = l16UpSentence(m[1], PE); if (!ops) { a.unparsed.push(l); return true; } a.l16FaceUp = ops; return x26Trig(a, { ev: 'l16flag' }); }
+  if (/^as ~ is turned face up, you may attach it to a creature$/.test(t)) { a.l16AuraUp = true; return x26Trig(a, { ev: 'l16flag' }); }
+  if ((m = t.match(/^whenever (?:a permanent you control is turned face up|you turn a permanent face up), (.+)$/))) { const ops = l16UpSentence(m[1], PE); if (!ops) { a.unparsed.push(l); return true; } a.l16AnyUp = ops; return x26Trig(a, { ev: 'l16flag' }); }
+  if ((m = t.match(/^whenever a face-down (creature|permanent) you control enters, (.+)$/))) { const ops = PE(m[2]); if (!ops.length) return false; a.l16FDEnter = ops; a.l16FDEnterAny = m[1] === 'permanent'; return x26Trig(a, { ev: 'l16flag' }); }
+  if ((m = t.match(/^face-down creatures you control get \+(\d+)\/\+(\d+)$/))) { a.l16FDBoost = [+m[1], +m[2]]; return x26Trig(a, { ev: 'l16flag' }); }
+  if (/^whenever you manifest dread, put a card you put into your graveyard this way into your hand$/.test(t)) { a.l16Analyst = true; return x26Trig(a, { ev: 'l16flag' }); }
+  if (/^colorless creatures you control enter with two additional \+1\/\+1 counters on them$/.test(t)) { a.l16Colorless2 = true; return x26Trig(a, { ev: 'l16flag' }); }
+  if (/^whenever one or more colorless creatures you control deal combat damage to a player, draw a card$/.test(t)) { a.l16GlitchDraw = true; return x26Trig(a, { ev: 'l16flag' }); }
+  if (/^as ~ enters, turn all other nontoken creatures face down$/.test(t)) { a.l16Ixidron = true; return x26Trig(a, { ev: 'l16flag' }); }
+  if (/^~'s power and toughness are each equal to the number of face-down creatures on the battlefield$/.test(t)) { a.cda = { p: true, t: true, spec: 'face-down creatures on the battlefield' }; return true; }
+  if (/^whenever another nontoken creature you control dies, you may return it to the battlefield face down under its owner's control\. it's a forest land$/.test(t)) return x26Trig(a, { ev: 'dies', who: 'you', run: (x, info) => { const c = info.c; if (!c || c.id === x.id || c.token) return; trigger(x, [{ k: 'l16Yedora', id: c.id }]); } });
+  if ((m = t.match(/^sacrifice ~: until end of turn, face-up nontoken creatures you control gain "when (?:this creature|~) dies, manifest the top card of your library\.?"$/))) { a.acts.push(x26PlainAct({ sac: true, ops: [{ k: 'l16Whisper' }], x26c: {}, x26key: ++X26_ACTKEY, text: l })); return true; }
+  if (/^exile a face-down permanent you control face up: you may play that card this turn$/.test(t)) { a.acts.push(x26PlainAct({ xc: [{ k: 'exileFD' }], ops: [{ k: 'l16PlayEx' }], x26c: {}, x26key: ++X26_ACTKEY, text: l })); return true; }
+  // anything else about «turned face up» that is not understood is shown, not skipped in silence
+  if (/is turned face up|turn a permanent face up/.test(t) && !/: add |spend this mana/.test(t)) { a.unparsed.push(l); return true; }
+  return false;
+}
+{ const _el16 = eoeLine; eoeLine = function (a, l, PE) { if (l16Line(a, l, PE)) return true; return _el16(a, l, PE); }; }
+
+/* ---------- sentences ---------- */
+function l16Sentence(s) {
+  let m;
+  if (/^manifest dread$/.test(s)) return [{ k: 'l16Dread', n: 1 }];
+  if (/^manifest dread twice$/.test(s)) return [{ k: 'l16Dread', n: 2 }];
+  if ((m = s.match(/^(you may )?manifest the top card of your library$/))) return [{ k: 'l16ManTop', may: !!m[1] }];
+  if (/^manifest dread if this is the first time this ability has resolved this turn\. otherwise, you may turn a permanent you control face up$/.test(s)) return [{ k: 'l16Zimone' }];
+  if (/^if you control no face-down permanents, return ~ to its owner's hand and manifest dread$/.test(s)) return [{ k: 'l16Glitch' }];
+  if (/^return all other tapped creatures to their owners' hands$/.test(s)) return [{ k: 'l16BounceTapped' }];
+  if ((m = s.match(/^put a \+1\/\+1 counter on each creature you control\. creatures you control gain ([a-z ]+) until end of turn$/)) && kwList(m[1]).join(' and ') === m[1]) return [{ k: 'countersAll', n: 1, other: false }, { k: 'pumpAll', p: 0, t: 0, kw: kwList(m[1])[0] }];
+  return null;
+}
+// only inside «when ~ is turned face up» / «whenever a permanent you control is turned face up»
+function l16UpSentence(s0, PE) {
+  const s = s0.replace(/\s+([.,])/g, '$1').replace(/\s{2,}/g, ' ').trim().replace(/\.$/, '').trim(); let m;
+  if (/^counter target spell\. if that spell is countered this way, exile it instead of putting it into its owner's graveyard\. you may cast that card without paying its mana cost for as long as it remains exiled$/.test(s)) return [{ k: 'l16Kheru' }];
+  if ((m = s.match(/^counter target (instant or sorcery )?spell$/))) return [{ k: 'l16CounterStack', is: !!m[1] }];
+  if (/^put a \+1\/\+1 counter on it$/.test(s)) return [{ k: 'l16CtrIt' }];
+  if (/^if it's a creature, you may have it fight target creature you don't control$/.test(s)) return [{ k: 'l16FightIt' }];
+  const r = PE(s0); return r && r.length ? r : null;
+}
+{ const _pe16 = parseEffects; parseEffects = function (s) {
+  if (typeof s !== 'string') return _pe16(s);
+  const t = s.replace(/\s+([.,])/g, '$1').replace(/\s{2,}/g, ' ').trim().replace(/\.$/, '').trim();
+  const w = l16Sentence(t); if (w) return w;
+  return _pe16(s);
+}; }
+
+/* ---------- ops ---------- */
+function l16StackSpell() { const c = G.stack != null ? G.cards[G.stack] : null; return c && c.zone === 'stack' ? c : null; }
+function l16Counter(s, sp, exileFree) { if (!sp) { log('No hay ningún hechizo que contrarrestar.'); return; } const o = sp.owner; if (G.stack === sp.id) G.stack = null; if (exileFree) { moveCard(sp, 'exile'); (G.p[s].impulse ||= []).push({ ids: [sp.id], left: 9999, free: true, src: 'Kheru Spellsnatcher' }); log(`Se contrarresta ${cn(sp)} y se exilia: ${pn(s)} puede lanzarlo gratis mientras siga exiliado.`, 'bad'); } else { moveCard(sp, 'gy'); log(`Se contrarresta ${cn(sp)}.`, 'bad'); } void o; }
+const l16It = ctx => { const c = ctx && ctx.entered; return c ? (G.cards[c.id] || c) : null; };
+Object.assign(XOPS, {
+  l16Up(op, ctx) { const c = l15Src(ctx); if (c) l16TurnUp(c); },
+  l16Dread(op, ctx) { for (let i = 0; i < op.n; i++) l16DreadBot(ctx.seat); },
+  l16ManTop(op, ctx) { l16ManifestTop(ctx.seat); },
+  l16Zimone(op, ctx) { const s = ctx.seat; const src = l15Src(ctx); if (src && x26TurnOnce(src, 'zimone')) { l16DreadBot(s); return; } const c = bestBy(permsOf(s).filter(x => x.l16Real && l16Real(x) && isPermDef(l16Real(x))), x => (l16Real(x).cmc || 0)); if (c) l16TurnUp(c); },
+  l16Glitch(op, ctx) { const s = ctx.seat; const src = l15Src(ctx); if (permsOf(s).some(l16FD) || !src || src.zone !== 'bf') return; moveCard(src, 'hand'); log(`${cn(src)} vuelve a la mano de ${pn(src.owner)}.`); l16DreadBot(s); },
+  l16CtrIt(op, ctx) { const c = l16It(ctx); if (c && c.zone === 'bf') { addCounters(c, 1, 'p1', true); log(`${cn(c)} recibe un contador +1/+1.`); } },
+  l16FightIt(op, ctx) { const s = ctx.seat; const c = l16It(ctx); if (!c || c.zone !== 'bf' || !isCreature(c)) return; const t = bestBy(permsAll().filter(x => x.ctl !== s && isCreature(x) && !hasKw(x, 'hexproof') && !hasKw(x, 'shroud') && toughLeft(x) <= Math.max(0, P(c)) && toughLeft(c) > Math.max(0, P(x))), x => value(x)); if (!t) return; dealDamage(t, Math.max(0, P(c)), c); dealDamage(c, Math.max(0, P(t)), t); log(`${cn(c)} pelea con ${cn(t)}.`, 'bad'); },
+  l16Kheru(op, ctx) { const sp = l16StackSpell(); if (sp && sp.castBy !== ctx.seat) l16Counter(ctx.seat, sp, true); else log('No hay ningún hechizo rival que contrarrestar.'); },
+  l16CounterStack(op, ctx) { const sp = l16StackSpell(); if (sp && sp.castBy !== ctx.seat && (!op.is || /\b(instant|sorcery)\b/i.test(D(sp).type_line || ''))) l16Counter(ctx.seat, sp, false); else log('No hay ningún hechizo que contrarrestar.'); },
+  l16BounceTapped(op, ctx) { const src = l15Src(ctx); const list = permsAll().filter(c => isCreature(c) && c.tapped && (!src || c.id !== src.id)); for (const c of list) moveCard(c, 'hand'); log(`Las demás criaturas giradas vuelven a la mano de sus dueños (${list.length}).`, 'bad'); },
+  l16ToHand(op, ctx) { const c = G.cards[op.id]; if (c && c.zone === 'gy') { moveCard(c, 'hand'); log(`${cn(c)} va del cementerio a la mano de ${pn(c.owner)}.`); } },
+  l16Yedora(op, ctx) { const c = G.cards[op.id]; if (!c || c.zone !== 'gy' || c.token) return; l16TurnDown(c, 'forest', { forest: true }); moveCard(c, 'bf', { ctl: c.owner }); if (c.zone !== 'bf') { l16Restore(c); return; } log(`${pn(c.owner)} devuelve una carta boca abajo: es un Bosque.`); },
+  l16Whisper(op, ctx) { const list = permsOf(ctx.seat).filter(c => isCreature(c) && !c.token && !c.l16Real); for (const c of list) c.l16WhT = G.turnsTaken; log(`Hasta el final del turno, las criaturas boca arriba de ${pn(ctx.seat)} manifiestan la carta de arriba al morir.`); },
+  l16PlayEx(op, ctx) { const s = ctx.seat; const id = ctx.x26Removed && G.l16Ex != null ? G.l16Ex : G.l16Ex; const c = id != null ? G.cards[id] : null; G.l16Ex = null; if (!c || c.zone !== 'exile') return; (G.p[s].impulse ||= []).push({ ids: [c.id], left: 1, src: 'Primordial Mist' }); log(`${pn(s)} puede jugar ${cn(c)} este turno.`); },
+  l16AuraAttach(op, ctx) { const c = l15Src(ctx); if (!c || c.zone !== 'bf') return; const h = bestBy(permsOf(c.ctl).filter(x => isCreature(x) && x !== c), x => value(x)); if (h) attachTo(c, h); }
+});
+Object.assign(XPROMPT, {
+  async l16Dread(op, pr) { for (let i = 0; i < op.n; i++) __R(ME, G, await l16DreadHuman(pr.ctx.seat, pr.title)); },
+  async l16ManTop(op, pr) { if (op.may && !__R(ME, G, await askYesNo(pr.title, '¿Manifiestas la carta de arriba de tu biblioteca?'))) return; l16ManifestTop(pr.ctx.seat); },
+  async l16Zimone(op, pr) { const s = pr.ctx.seat; const src = l15Src(pr.ctx); if (src && x26TurnOnce(src, 'zimone')) { __R(ME, G, await l16DreadHuman(s, pr.title)); return; } const list = permsOf(s).filter(x => x.l16Real && l16Real(x) && isPermDef(l16Real(x))); if (!list.length) return; const c = __R(ME, G, await pickFromList(list, `${pr.title}: puedes poner boca arriba un permanente tuyo (Cancelar = no)`)); if (c) l16TurnUp(c); },
+  async l16Glitch(op, pr) { const s = pr.ctx.seat; const src = l15Src(pr.ctx); if (permsOf(s).some(l16FD) || !src || src.zone !== 'bf') return; moveCard(src, 'hand'); log(`${cn(src)} vuelve a la mano de ${pn(src.owner)}.`); __R(ME, G, await l16DreadHuman(s, pr.title)); },
+  async l16FightIt(op, pr) { const s = pr.ctx.seat; const c = l16It(pr.ctx); if (!c || c.zone !== 'bf' || !isCreature(c)) return; if (!__R(ME, G, await askYesNo(pr.title, `¿${D(c).name} pelea con una criatura que no controlas?`))) return; const t = __R(ME, G, await pickTarget({ k: 'l16OppCre' }, pr.ctx, `${pr.title}: elige la criatura objetivo`)); const x = t && t.card; if (!x) return; dealDamage(x, Math.max(0, P(c)), c); dealDamage(c, Math.max(0, P(x)), x); log(`${cn(c)} pelea con ${cn(x)}.`, 'bad'); },
+  async l16Yedora(op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'gy') return; if (!__R(ME, G, await askYesNo(pr.title, `¿Devuelves ${D(c).name} boca abajo como un Bosque?`))) return; XOPS.l16Yedora(op, pr.ctx); },
+  async l16AuraAttach(op, pr) { const c = l15Src(pr.ctx); if (!c || c.zone !== 'bf') return; const list = permsAll().filter(x => isCreature(x) && x !== c); const h = list.length ? __R(ME, G, await pickFromList(list, `${pr.title}: puedes anexar ${D(c).name} a una criatura (Cancelar = no)`)) : null; if (h) attachTo(c, h); }
+});
+EOE_TGT.l16OppCre = { valid: (op, ctx, x) => !!(x && x.card && x.card.zone === 'bf' && isCreature(x.card) && x.card.ctl !== ctx.seat && !hasKw(x.card, 'hexproof') && !hasKw(x.card, 'shroud')), target: () => null };
+Object.assign(XTEXT, {
+  l16Up: () => 'Ponerla boca arriba', l16Dread: o => o.n > 1 ? `Manifestar pavor ${o.n} veces` : 'Manifestar pavor', l16ManTop: o => `${o.may ? 'Puedes manifestar' : 'Manifestar'} la carta de arriba`, l16Zimone: () => 'La primera vez: manifestar pavor; si no, puedes poner boca arriba un permanente',
+  l16Glitch: () => 'Si no tienes cartas boca abajo, vuelve a la mano y manifiestas pavor', l16CtrIt: () => 'Un contador +1/+1 en ella', l16FightIt: () => 'Si es criatura, puede pelear con una criatura que no controlas', l16Kheru: () => 'Contrarrestar un hechizo y exiliarlo: puedes lanzarlo gratis',
+  l16CounterStack: o => `Contrarrestar un hechizo${o.is ? ' instantáneo o conjuro' : ''}`, l16BounceTapped: () => 'Devolver las demás criaturas giradas a la mano', l16ToHand: () => 'Esa carta a la mano', l16Yedora: () => 'Puedes devolverla boca abajo como un Bosque', l16Whisper: () => 'Tus criaturas boca arriba manifiestan al morir este turno',
+  l16PlayEx: () => 'Puedes jugar esa carta este turno', l16AuraAttach: () => 'Puedes anexarla a una criatura'
+});
 </script>
 
 <script src="/config.js"></script>
