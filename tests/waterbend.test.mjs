@@ -13,7 +13,7 @@ function slice(from, to) {
 
 // the real payment code (manaUnits + solve) with a fake table: lands make mana, creatures/artifacts don't
 function table(perms) {
-  const src = slice('function manaUnits(s, excl, cost) {', '// Offer alternate payments');
+  const src = slice('function manaUnits(s, excl, cost) {', '// Pay automatically, without asking');
   const G = { p: [{ pool: [], life: 40 }] };
   const make = new Function('G', 'permsOf', 'isCreature', 'isType', 'manaOf', 'producedColors', 'manaAmt', 'AB', 'hasKw', 'bonusMana', 'isBotSeat',
     src + '\nreturn { manaUnits, solve };');

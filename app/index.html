@@ -2361,32 +2361,9 @@ function solve(s, cost, excl, poolOnly = false) {
   const left = units.filter((u, j) => !used[j] && u.c && tappedFor.has(u.c) && !u.improv && !u.ctr).map(u => ({ src: u.sac ? -1 : u.c.id, cols: u.cols, cre: !!u.cre }));
   return { s, pipCards, ctrUse, left, cards: [...new Set(sel.filter(u => u.c && !u.ctr).map(u => u.c))], sac: [...new Set(sel.filter(u => u.sac && u.c).map(u => u.c))], pool: sel.filter(u => u.pool != null).map(u => u.pool) };
 }
-// Offer alternate payments without tapping anything until the player confirms.
-function mcManaPlanKey(sol) {
-  return JSON.stringify({ cards: sol.cards.map(c => c.id).sort(), pool: [...sol.pool].sort(), counters: [...sol.ctrUse].map(([c,n]) => [c.id,n]).sort(), colored: [...sol.pipCards].map(c => c.id).sort() });
-}
+// Pay automatically, without asking: floating mana (lands the player tapped by hand) goes first, then the rest.
 async function mcChooseMana(s, cost) {
-  const initial = solve(s, cost, null, !SET.autoTap);
-  if (!initial || !SET.autoTap) return initial;
-  const plans = [{ sol: initial, exclude: null }], seen = new Set([mcManaPlanKey(initial)]);
-  for (const land of initial.cards.filter(isLand)) {
-    const alt = solve(s, cost, land);
-    if (!alt) continue;
-    const key = mcManaPlanKey(alt);
-    if (!seen.has(key)) { seen.add(key); plans.push({ sol: alt, exclude: land }); }
-    if (plans.length >= 12) break;
-  }
-  if (plans.length === 1) return initial;
-  const labels = plans.map(({sol}, i) => {
-    const names = sol.cards.map(c => D(c).name).concat([...sol.ctrUse].map(([c,n]) => D(c).name + ' (' + n + ' cont.)'));
-    if (sol.pool.length) names.push(sol.pool.length + ' maná flotante');
-    return (i === 0 ? 'Automático: ' : 'Alternativa: ') + names.join(' + ');
-  });
-  const choice = __R(ME, G, await askChoice('Elige las fuentes de maná', [...labels, 'Cancelar lanzamiento']));
-  if (!Number.isInteger(choice) || !plans[choice]) return null;
-  const selected = plans[choice];
-  const refreshed = solve(s, cost, selected.exclude);
-  return refreshed && mcManaPlanKey(refreshed) === mcManaPlanKey(selected.sol) ? refreshed : null;
+  return solve(s, cost, null, !SET.autoTap);
 }
 function pay(s, sol) {
   if (!sol) return;

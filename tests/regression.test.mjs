@@ -18,7 +18,7 @@ test('inline JavaScript parses',()=>{
 const a={id:1,name:'Forest'}, b={id:2,name:'Forest 2'};
 const units=[{c:a,cols:['G'],sac:false},{c:b,cols:['G'],sac:false}];
 const manaUnits=(_s,exclude)=>units.filter(u=>u.c!==exclude).map(u=>({...u}));
-const solveCode=section('function solve(s, cost, excl, poolOnly = false)', '// Offer alternate payments');
+const solveCode=section('function solve(s, cost, excl, poolOnly = false)', '// Pay automatically, without asking');
 test('mana solver rejects insufficient mana, wrong colors and unfunded manual payments',()=>{
   const solve=extract(solveCode,{manaUnits},'solve');
   assert.equal(solve(0,{generic:3,pips:[]}),null);
@@ -28,9 +28,20 @@ test('mana solver rejects insufficient mana, wrong colors and unfunded manual pa
   const withPool=extract(solveCode,{manaUnits:()=>[{pool:0,cols:['G'],sac:false}]},'solve');
   assert.deepEqual(withPool(0,{generic:0,pips:[['G']]},null,true).pool,[0]);
 });
-test('alternative mana source is selectable without tapping first',async()=>{
-  const choose=extract(solveCode+section('function mcManaPlanKey','function pay(s, sol)'),{manaUnits,SET:{autoTap:true},isLand:()=>true,D:c=>c,askChoice:async(_title,labels)=>{assert.equal(labels.length,3);return 1;},__R:(_m,_g,v)=>v,ME:0,G:{}},'mcChooseMana');
-  assert.deepEqual((await choose(0,{generic:0,pips:[['G']]})).cards,[b]);
+test('mana is paid automatically without offering combinations; floating mana goes first',async()=>{
+  const chooseCode=solveCode+section('async function mcChooseMana','function pay(s, sol)');
+  const noAsk=async()=>{ throw new Error('must not ask which lands to use'); };
+  const choose=extract(chooseCode,{manaUnits,SET:{autoTap:true},askChoice:noAsk},'mcChooseMana');
+  assert.deepEqual((await choose(0,{generic:0,pips:[['G']]})).cards,[a]);
+  assert.equal(await choose(0,{generic:3,pips:[]}),null);
+  const pooled=[{c:null,pool:0,cols:['G'],sac:false},...units];
+  const withPool=extract(chooseCode,{manaUnits:()=>pooled.map(u=>({...u})),SET:{autoTap:true},askChoice:noAsk},'mcChooseMana');
+  const sol=await withPool(0,{generic:1,pips:[['G']]});
+  assert.deepEqual(sol.pool,[0]); assert.equal(sol.cards.length,1);
+  const manual=extract(chooseCode,{manaUnits:()=>pooled.map(u=>({...u})),SET:{autoTap:false},askChoice:noAsk},'mcChooseMana');
+  assert.equal(await manual(0,{generic:1,pips:[['G']]}),null);
+  assert.deepEqual((await manual(0,{generic:0,pips:[['G']]})).cards,[]);
+  assert.doesNotMatch(source,/Elige las fuentes de maná/);
 });
 test('shockland choice and life payment restrictions',()=>{
   const G={turnsTaken:1,p:[{life:10}]};
