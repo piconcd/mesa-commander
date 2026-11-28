@@ -18042,6 +18042,478 @@ Object.assign(XTEXT, {
   l16CounterStack: o => `Contrarrestar un hechizo${o.is ? ' instantáneo o conjuro' : ''}`, l16BounceTapped: () => 'Devolver las demás criaturas giradas a la mano', l16ToHand: () => 'Esa carta a la mano', l16Yedora: () => 'Puedes devolverla boca abajo como un Bosque', l16Whisper: () => 'Tus criaturas boca arriba manifiestan al morir este turno',
   l16PlayEx: () => 'Puedes jugar esa carta este turno', l16AuraAttach: () => 'Puedes anexarla a una criatura'
 });
+/* =====================================================================
+   Tanda 17: the «easy» and «medium» cards of The Lord of the Rings and The Hobbit.
+   · Amass with any creature type («amass Goblins X»: Azog, Bolg; Barad-dûr's {X}{X}{B}; Fall of Cair Andros with the
+     excess noncombat damage dealt to an opponent's creature).
+   · Combat: «becomes blocked, choose one» (Bill Ferny), removing a creature from combat (Bill Ferny, Gollum), «must be
+     blocked if able» while it's your Ring-bearer (Frodo) or this turn (Glorfindel), «can't be blocked by more than one
+     creature» (Glorfindel), creatures that dealt combat damage to you this turn (Witch-king of Angmar), a creature
+     that comes in tapped and attacking (Doors of Durin), whom each player attacked this turn (Faramir).
+   · Opponents' choices: Gollum (they guess land or nonland), Palantír of Orthanc (they let you draw or you mill),
+     Rise of the Witch-king (each player sacrifices).
+   · Activated abilities that were «by hand»: Goldberry (moving counters), Pippin (protection from a card type), Ent-
+     Draught Basin, Wizard's Rockets and Barad-dûr ({X} in the cost), Haunt of the Dead Marshes (from the graveyard,
+     only with a legendary creature), Beorn's Hospitality (it becomes a Bear whose power and toughness are the number
+     of lands you control), Thranduil (the activated abilities of the Elf cards in your graveyard).
+   · Grond is an artifact creature during your turn while you control an Army; Fangorn keeps your green mana;
+     Glamdring, Legolas, Elrond, Radagast, Last Light of Durin's Day, Hew the Entwood, Friendly Rivalry, Spiteful
+     Banditry and Lash of the Balrog.
+   ===================================================================== */
+const l17Src = ctx => ctx && ctx.src ? (G.cards[ctx.src.id] || ctx.src) : null;
+const l17Opps = s => oppsOf(s).filter(alive);
+const l17Hex = (c, s) => c.ctl !== s && (hasKw(c, 'hexproof') || hasKw(c, 'shroud'));
+const l17IsElfCard = c => /\belf\b/i.test(D(c).type_line || '') || abOf(D(c)).kw.has('changeling');
+const l17Army = s => permsOf(s).find(c => /\barmy\b/i.test(D(c).type_line || '') || (c.addTypes || []).some(t => /^army$/i.test(t)));
+const l17Flag = (a, k, v = true) => { a[k] = v; return x26Trig(a, { ev: 'l17flag' }); };
+// amass <Kind> X: put X +1/+1 counters on an Army you control (it's also a <Kind>); with no Army, a 0/0 black <Kind> Army first
+function l17Amass(s, X, kind, by) {
+  if (!(X > 0) || !G.p[s] || G.p[s].dead) return;
+  let army = l17Army(s);
+  if (!army) army = makeToken(s, { name: kind + ' Army', p: 0, t: 0, colors: ['B'], type: 'Token Creature — ' + kind + ' Army' });
+  else if (!isType(army, kind.toLowerCase())) (army.addTypes ||= []).push(kind);
+  if (!army) return;
+  addCounters(army, X, 'p1', true); log(`${pn(s)} amasa ${kind === 'Goblin' ? 'Trasgos' : 'Orcos'} ${X}${by ? ' (' + by + ')' : ''}.`);
+}
+// excess damage: what a creature receives beyond what's lethal for it (with deathtouch, 1 is lethal)
+function l17Lethal(c, src) { const left = Math.max(0, toughLeft(c)); return src && hasKw(src, 'deathtouch') && left > 0 ? 1 : left; }
+function l17DmgDelta(c, f) { const d0 = c.dmg || 0, m0 = (c.cnt && c.cnt.m1) || 0, l0 = (c.cnt && c.cnt.loy) || 0; f(); return ((c.dmg || 0) - d0) + (((c.cnt && c.cnt.m1) || 0) - m0) + (l0 - ((c.cnt && c.cnt.loy) || 0)); }
+
+/* ---------- removing a creature from combat ---------- */
+function l17RmCombat(c) { if (!c || c.atk == null && c.blocking == null) return; c.l17Rm = G.combatId; c.atk = null; c.atkPw = null; log(`${cn(c)} sale del combate.`); }
+const l17IsRm = c => !!(c && c.l17Rm != null && c.l17Rm === G.combatId);
+function l17SpliceRm(attacks, byDef) {
+  for (let i = attacks.length - 1; i >= 0; i--) if (l17IsRm(G.cards[attacks[i].id])) { const id = attacks[i].id; attacks.splice(i, 1); if (byDef) for (const d of Object.keys(byDef)) byDef[d] = byDef[d].filter(x => x !== id); }
+}
+
+/* ---------- blocks: «must be blocked if able», «can't be blocked by more than one creature» ---------- */
+const l17MustBlk = a => !!(a && a.zone === 'bf' && ((AB(a).l17Frodo && fxIsRB(a)) || a.l17MustT === G.turnsTaken));
+const l17OneBlk = a => !!(a && a.zone === 'bf' && a.l17OneBlkT === G.turnsTaken);
+function l17FixBlocks(d, atks, r) {
+  let changed = false;
+  for (const a of atks) {
+    if (!l17OneBlk(a)) continue;
+    const mine = Object.keys(r).filter(b => +r[b] === a.id);
+    if (mine.length > 1) { const keep = bestBy(mine.map(b => G.cards[b]).filter(Boolean), b => P(b)); for (const b of mine) if (!keep || +b !== keep.id) delete r[b]; changed = true; log(`${cn(a)} no puede ser bloqueada por más de una criatura: solo la bloquea ${keep ? cn(keep) : 'una'}.`); }
+  }
+  const used = new Set(Object.keys(r).map(Number));
+  for (const a of atks) {
+    if (!l17MustBlk(a) || Object.values(r).some(v => +v === a.id)) continue;
+    const cand = permsOf(d).filter(b => isCreature(b) && !b.tapped && !used.has(b.id) && canBlock(b, a));
+    if (!cand.length) continue;
+    const b = bestBy(cand, b => -value(b)); r[b.id] = a.id; used.add(b.id); changed = true;
+    log(`${cn(a)} debe ser bloqueada si es posible: ${cn(b)} la bloquea.`);
+  }
+  return changed;
+}
+{ const _ab17 = aiBlocks; aiBlocks = function (d, atks) { const r = _ab17.apply(this, arguments) || {}; try { l17FixBlocks(d, atks, r); } catch (e) { console.error(e); } return r; }; }
+{ const _ub17 = userBlocks; userBlocks = async function (d, atks) { const r = __R(ME, G, await _ub17.apply(this, arguments)) || {}; try { if (G && l17FixBlocks(d, atks, r)) toastTo(d, 'Se han ajustado tus bloqueos: una criatura debe ser bloqueada o no admite más de un bloqueador.'); } catch (e) { console.error(e); } return r; }; }
+
+/* ---------- attacks: whom each player attacked, Fangorn, removals ---------- */
+{ const _fa17 = fxAttackers; fxAttackers = function (s, attacks, byDef) {
+  try { l17SpliceRm(attacks, byDef); } catch (e) { console.error(e); }
+  try { (G.l17AtkBy ||= {})[s] = { turn: G.turnsTaken, defs: new Set(attacks.filter(a => a.pw == null).map(a => a.to)) }; } catch (e) { console.error(e); }
+  const r = _fa17.apply(this, arguments);
+  try {
+    const n = attacks.filter(a => { const c = G.cards[a.id]; return c && c.zone === 'bf' && fxIs(c, ['treefolk']); }).length;
+    if (n) for (const x of permsOf(s)) if (AB(x).l17Fangorn) { const p = G.p[s]; p.pool = p.pool || []; for (let i = 0; i < 2 * n; i++) p.pool.push({ src: -1, cols: ['G'], cre: false }); log(`${cn(x)}: ${pn(s)} añade ${'{G}'.repeat(2 * n)} (${n} Ent${n > 1 ? 's' : ''} atacando).`); }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _fm17 = fxMergeAttackers; fxMergeAttackers = function (attacks, byDef) { const r = _fm17.apply(this, arguments); try { l17SpliceRm(attacks, byDef); } catch (e) { console.error(e); } return r; }; }
+// «becomes blocked» (Bill Ferny)
+{ const _lb17 = lotrBlocks; lotrBlocks = function (blocks) {
+  const r = _lb17.apply(this, arguments);
+  try { const seen = new Set(); for (const aid of Object.values(blocks)) { const a = G.cards[aid]; if (!a || a.zone !== 'bf' || seen.has(a.id)) continue; seen.add(a.id); const md = AB(a).l17Ferny; if (md) trigger(a, [{ k: 'mode', md }]); } } catch (e) { console.error(e); }
+  return r;
+}; }
+// combat damage: removed creatures deal and receive none; who dealt combat damage to each player (Witch-king of Angmar)
+{ const _cd17 = combatDamage; combatDamage = function (attacks, blocks, blockedBy, first) {
+  try {
+    for (let i = attacks.length - 1; i >= 0; i--) if (l17IsRm(G.cards[attacks[i].id])) { const id = attacks[i].id; attacks.splice(i, 1); delete blockedBy[id]; for (const b of Object.keys(blocks)) if (+blocks[b] === id) delete blocks[b]; }
+    for (const b of Object.keys(blocks)) if (l17IsRm(G.cards[b])) delete blocks[b];
+  } catch (e) { console.error(e); }
+  G.l17InCD = (G.l17InCD || 0) + 1; G.l17Hit = new Set();
+  let r; try { r = _cd17.apply(this, arguments); } finally { G.l17InCD--; }
+  try { if (G && !G.over) for (const pl of G.l17Hit) for (const x of permsOf(pl)) if (AB(x).l17WK) trigger(x, [{ k: 'l17WitchKing' }, { k: 'fxTempt' }]); } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _dp17 = damagePlayer; damagePlayer = function (s, n, src) {
+  const p = G && G.p[s]; const l0 = p ? p.life : 0;
+  const r = _dp17.apply(this, arguments);
+  try { if (p && G.l17InCD > 0 && src && n > 0 && p.life < l0) { if (!G.l17CD || G.l17CD.turn !== G.turnsTaken) G.l17CD = { turn: G.turnsTaken, by: {} }; (G.l17CD.by[s] ||= []).push(src.id); G.l17Hit.add(s); } } catch (e) { console.error(e); }
+  return r;
+}; }
+// excess noncombat damage to a creature an opponent controls (Fall of Cair Andros)
+{ const _dd17 = dealDamage; dealDamage = function (c, n, src) {
+  if (!G || !c || c.zone !== 'bf' || !isCreature(c) || G.l17InCD > 0 || !(n > 0)) return _dd17.apply(this, arguments);
+  const lethal = l17Lethal(c, src); const ctl = c.ctl; let r; const args = arguments;
+  const got = l17DmgDelta(c, () => { r = _dd17.apply(this, args); });
+  try { const ex = got - lethal; if (ex > 0) for (const x of permsAll()) if (AB(x).l17Cair && x.ctl !== ctl && l17Opps(x.ctl).includes(ctl)) trigger(x, [{ k: 'l17AmassN', kind: 'Orc', n: ex }]); } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- targeting: Legolas (a spell you cast targets a creature you don't control), Elrond ---------- */
+{ const _ao17 = applyOp; applyOp = function (op, ctx, t) {
+  try {
+    if (G && t && t.zone === 'bf' && t.id != null && isCreature(t) && ctx && needsTarget(op)) {
+      const s = ctx.seat; const src = ctx.src ? (G.cards[ctx.src.id] || ctx.src) : null;
+      const isSpell = !!(src && /\b(instant|sorcery)\b/i.test(D(src).type_line || '') && src.zone !== 'bf');
+      const seen = ctx.l17Seen || (ctx.l17Seen = new Set());
+      if (isSpell && t.ctl !== s && !seen.has('leg')) { seen.add('leg'); for (const x of permsOf(s)) if (AB(x).l17Legolas) { const lg = x; setTimeout0(() => { if (lg.zone === 'bf') trigger(lg, [{ k: 'l17LegDmg' }]); }); } }
+      if (t.ctl !== s && (t.cnt.p1 || 0) > 0 && !seen.has('el' + t.id)) { seen.add('el' + t.id); for (const x of permsOf(t.ctl)) if (AB(x).l17Elrond) { const el = x; setTimeout0(() => { if (el.zone === 'bf') trigger(el, [{ k: 'l17MayDraw' }]); }); } }
+    }
+  } catch (e) { console.error(e); }
+  return _ao17.apply(this, arguments);
+}; }
+
+/* ---------- protection from a card type (Pippin) ---------- */
+{ const _pf17 = l15ProtFrom; l15ProtFrom = function (c, src) { try { if (c && src && c.l17Prot && c.l17Prot.turn === G.turnsTaken && c.zone === 'bf' && isType(src, c.l17Prot.type)) return true; } catch (e) { console.error(e); } return _pf17.apply(this, arguments); }; }
+
+/* ---------- keywords until your next turn (Doors of Durin) ---------- */
+{ const _kw17 = eoeKw; eoeKw = function (c, k) { if (c && c.l17Kw && c.l17Kw.kws.includes(k) && c.zone === 'bf') return true; return _kw17.apply(this, arguments); }; }
+
+/* ---------- Grond, Beorn's Hospitality: becoming a creature ---------- */
+{ const _rm17 = recomputeMods; recomputeMods = function () {
+  const r = _rm17.apply(this, arguments);
+  try {
+    if (G) for (const c of permsAll()) {
+      if (AB(c).l17Grond) { const on = G.active === c.ctl && !!l17Army(c.ctl); if (on && !c.l17GrondOn) { (c.addTypes ||= []).push('Creature'); c.l17GrondOn = true; } else if (!on && c.l17GrondOn) { const i = (c.addTypes || []).indexOf('Creature'); if (i >= 0) c.addTypes.splice(i, 1); c.l17GrondOn = false; } }
+      if (c.l17Beorn) { const n = permsOf(c.ctl).filter(isLand).length; c.setBase = [n, n]; }
+    }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _mv17 = moveCard; moveCard = function (c, to, opts) {
+  const was = c && c.zone; const r = _mv17.apply(this, arguments);
+  try { if (c && was === 'bf' && c.zone !== 'bf') { c.l17Beorn = false; c.l17GrondOn = false; c.l17Kw = null; c.l17Prot = null; c.l17MustT = null; c.l17OneBlkT = null; } } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- Thranduil: the activated abilities of the Elf cards in your graveyard ---------- */
+{ const _ga17 = grantedActs; grantedActs = function (c) {
+  const out = _ga17.apply(this, arguments);
+  try { if (G && c && c.zone === 'bf' && AB(c).l17Thran) for (const id of G.p[c.ctl].gy) { const e = G.cards[id]; if (!e || !l17IsElfCard(e)) continue; for (const a of abOf(D(e)).acts || []) if (!a.manual && a.loy == null) out.push(a); } } catch (e) { console.error(e); }
+  return out;
+}; }
+// …and their mana abilities: the simple ones («{T}: add {G}», «{T}: add one mana of any color») add up their colours
+const l17SimpleMana = m => !!m && (m.amt || 1) === 1 && Object.keys(m).every(k => ['cols', 'amt'].includes(k) || !m[k]);
+{ const _mo17 = manaOf; manaOf = function (c) {
+  const m = _mo17.apply(this, arguments);
+  try {
+    if (m || !G || !c || c.zone !== 'bf' || !AB(c).l17Thran) return m;
+    const cols = new Set(); for (const id of G.p[c.ctl].gy) { const e = G.cards[id]; if (!e || !l17IsElfCard(e)) continue; const em = abOf(D(e)).mana; if (l17SimpleMana(em)) for (const k of em.cols || []) cols.add(k); }
+    if (cols.size) return { cols: cols.has('ANY') ? ['ANY'] : [...cols], amt: 1, sac: false };
+  } catch (e) { console.error(e); }
+  return m;
+}; }
+
+/* ---------- turns: Fangorn's green mana, the end of «until your next turn», Faramir ---------- */
+function l17KeepGreen(s, before) { if (!G.p[s] || !permsOf(s).some(x => AB(x).l17FangornKeep)) return; const keep = (before || []).filter(u => u && (u.cols || []).includes('G')).map(u => Object.assign({}, u, { cols: ['G'] })); if (!keep.length) return; const p = G.p[s]; p.pool = (p.pool || []).concat(keep); log(`Fangorn: ${pn(s)} conserva ${keep.length} de maná verde.`); }
+{ const _uc17 = undoClear; undoClear = function () { try { if (G && G.p && G.active != null && G.p[G.active]) G.l17PoolSnap = { s: G.active, turn: G.turnsTaken, pool: (G.p[G.active].pool || []).slice() }; } catch (e) { console.error(e); } return _uc17.apply(this, arguments); }; }
+{ const _bt17 = beginTurn; beginTurn = function (s) {
+  const before = G && G.p[s] ? (G.p[s].pool || []).slice() : [];
+  const r = _bt17.apply(this, arguments);
+  try {
+    l17KeepGreen(s, before);
+    for (const c of permsAll()) if (c.l17Kw && c.l17Kw.who === s) c.l17Kw = null;
+    recomputeMods();
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _xe17 = xEndStep; xEndStep = function (s) {
+  try { const sn = G.l17PoolSnap; if (sn && sn.s === s && sn.turn === G.turnsTaken && !(G.p[s].pool || []).length) { G.l17PoolSnap = null; l17KeepGreen(s, sn.pool); } } catch (e) { console.error(e); }
+  try {
+    const due = (G.l17Far || []).filter(f => f.o === s && f.turn < G.turnsTaken); G.l17Far = (G.l17Far || []).filter(f => !due.includes(f));
+    for (const f of due) {
+      if (!G.p[f.s] || G.p[f.s].dead) continue; const at = G.l17AtkBy && G.l17AtkBy[s];
+      const attacked = !!(at && at.turn === G.turnsTaken && at.defs.has(f.s));
+      if (!attacked) { drawCards(f.s, 1); log(`Faramir: ${pn(s)} no atacó a ${pn(f.s)} este turno; ${pn(f.s)} roba una carta.`); }
+      else { let k = 0; for (let i = 0; i < 3 && !tokenCap(f.s); i++) { makeToken(f.s, { name: 'Human Soldier', p: 1, t: 1, colors: ['W'], type: 'Token Creature — Human Soldier' }); k++; } log(`Faramir: ${pn(s)} atacó a ${pn(f.s)}; ${pn(f.s)} crea ${k} Soldados Humanos 1/1.`); }
+    }
+  } catch (e) { console.error(e); }
+  return _xe17.apply(this, arguments);
+}; }
+
+/* ---------- Lash of the Balrog: sacrifice a creature or pay {4} ---------- */
+{ const _pc17 = payChoiceCost; payChoiceCost = async function (s, c) {
+  const cc = abOf(D(c)).choiceCost; if (!cc || !cc.l17Mana) return __R(ME, G, await _pc17.apply(this, arguments));
+  const sacs = permsOf(s).filter(isCreature); const sol = solve(s, { generic: cc.l17Mana, pips: [] });
+  let ch;
+  if (isBotSeat(s)) { const cheap = bestBy(sacs, x => -value(x) - (x.token ? 3 : 0)); ch = sacs.length && (!sol || (cheap && (cheap.token || value(cheap) < 3))) ? 'sac' : 'mana'; }
+  else { const opts = [...(sol ? [`Pagar {${cc.l17Mana}}`] : []), ...(sacs.length ? ['Sacrificar una criatura'] : [])]; if (!opts.length) { log(`<span style="color:var(--brass2)">No puedes pagar el coste adicional de ${cn(c)}; se lanza igualmente.</span>`); return; } let i = opts.length === 1 ? 0 : null; for (let k = 0; i == null && k < 20 && G && !G.over; k++) i = __R(ME, G, await askChoice(`${D(c).name}: coste adicional`, opts)); ch = /^Pagar/.test(opts[i] || opts[0]) ? 'mana' : 'sac'; }
+  if (ch === 'mana' && sol) { pay(s, sol); log(`${pn(s)} paga {${cc.l17Mana}} (coste adicional).`); return; }
+  if (!sacs.length) { log(`<span style="color:var(--brass2)">${pn(s)} no puede pagar el coste adicional de ${cn(c)}; se lanza igualmente.</span>`); return; }
+  const v = isBotSeat(s) ? bestBy(sacs, x => -value(x) - (x.token ? 3 : 0)) : (sacs.length === 1 ? sacs[0] : (__R(ME, G, await pickFromList(sacs, 'Elige la criatura que sacrificas')) || sacs[0]));
+  log(`${pn(s)} sacrifica ${cn(v)} (coste adicional).`); sacrifice(v);
+}; }
+
+/* ---------- activation conditions ---------- */
+{ const _lac17 = lotrActCond; lotrActCond = function (k, c, s) {
+  if (k && k.l17Died && !G.p.some(q => q && q.fxDiedT === G.turnsTaken && (q.fxDiedN || 0) > 0)) return 'Solo si ha muerto una criatura este turno.';
+  if (k && k.l17BotOnce && isBotSeat(s) && c && c.l17Beorn) return 'Ya es una criatura.';
+  return _lac17.apply(this, arguments);
+}; }
+{ const _xck17 = x26XcCheck; x26XcCheck = function (act, c, s) { if ((act.xc || []).some(x => x.k === 'l17LegCtl') && !permsOf(s).some(x => isCreature(x) && /\blegendary\b/i.test(D(x).type_line || ''))) return 'Solo si controlas una criatura legendaria.'; return _xck17.apply(this, arguments); }; }
+// bots choose the mode of Bill Ferny and Glorfindel
+{ const _bm17 = botModes; botModes = function (s, card, phase, md) { try { if (md && md.l17Pick) { const i = md.l17Pick(s, card); if (md.modes[i]) return [md.modes[i]]; } } catch (e) { console.error(e); } return _bm17.apply(this, arguments); }; }
+const L17_TYPES = ['creature', 'artifact', 'enchantment', 'instant', 'sorcery', 'planeswalker', 'land', 'battle'];
+const L17_TYPE_ES = { creature: 'criaturas', artifact: 'artefactos', enchantment: 'encantamientos', instant: 'instantáneos', sorcery: 'conjuros', planeswalker: 'planeswalkers', land: 'tierras', battle: 'batallas' };
+
+/* ---------- lines ---------- */
+function l17Act(o) { return x26PlainAct(Object.assign({ x26c: {}, x26key: ++X26_ACTKEY }, o)); }
+function l17Line(a, l) {
+  const t = l.replace(/\s+\./g, '.').replace(/\s{2,}/g, ' ').replace(/\.$/, '').trim();
+  if (t === 'whenever ~ becomes blocked, §modal§' && PENDING_MODAL) { const md = PENDING_MODAL; PENDING_MODAL = null; md.l17Pick = (s, c) => { const horse = permsOf(s).some(x => x !== c && fxIs(x, ['horse'])); const bl = permsAll().filter(b => b.blocking === c.id); const hit = bl.reduce((q, b) => q + Math.max(0, P(b)), 0); return horse && hit >= T(c) ? 1 : 0; }; return l17Flag(a, 'l17Ferny', md); }
+  if (t === '{t}: move a counter of each kind not on ~ from another target permanent you control onto ~') { a.acts.push(l17Act({ tap: true, x26NoBot: true, ops: [{ k: 'l17GoldIn' }], text: l })); return true; }
+  if (t === '{u}, {t}: move one or more counters from ~ onto another target permanent you control. if you do, draw a card') { a.acts.push(l17Act({ tap: true, pips: [['U']], x26NoBot: true, ops: [{ k: 'l17GoldOut' }], text: l })); return true; }
+  if (t === "as long as it's your turn and you control an army, ~ is an artifact creature") return l17Flag(a, 'l17Grond');
+  if (t === '{2}{b}: return ~ from your graveyard to the battlefield tapped. activate only if you control a legendary creature') { a.gyActs.push({ generic: 2, pips: [['B']], ops: [{ k: 'x26ReturnSelfGy', to: 'bf', tapped: true, finality: false, ctr: 0 }], text: l, keep: true, xc: [{ k: 'l17LegCtl' }], label: 'Volver al campo girada (si controlas una criatura legendaria)' }); return true; }
+  if (t === 'as an additional cost to cast this spell, sacrifice a creature or pay {4}') { a.choiceCost = { life: 0, l17Mana: 4 }; return true; }
+  if (t === 'whenever one or more creatures deal combat damage to you, each opponent sacrifices a creature that dealt combat damage to you this turn. the ring tempts you') return l17Flag(a, 'l17WK');
+  if (t === 'whenever a creature an opponent controls is dealt excess noncombat damage, amass orcs x, where x is that excess damage') return l17Flag(a, 'l17Cair');
+  if (t === 'whenever one or more treefolk you control attack, add twice that much {g}') return l17Flag(a, 'l17Fangorn');
+  if (t === "you don't lose unspent green mana as steps and phases end") return l17Flag(a, 'l17FangornKeep');
+  if (t === 'whenever you scry, choose one and ~ gets +1/+1 until end of turn') { const md = { n: 1, must: true, any: false, modes: [], l17Pick: () => 1 }; a._pm = md; return x26Trig(a, { ev: 'l7scry', who: 'you', run: x => trigger(x, [{ k: 'mode', md }, { k: 'selfPump', p: 1, t: 1 }]) }); }
+  if (t === "whenever you cast a spell that targets a creature you don't control, ~ deals damage equal to its power to up to one target creature") return l17Flag(a, 'l17Legolas');
+  if (t === 'whenever a creature you control with a +1/+1 counter on it becomes the target of a spell or ability an opponent controls, you may draw a card') return l17Flag(a, 'l17Elrond');
+  if (t === 'as long as ~ is your ring-bearer, it must be blocked if able') return l17Flag(a, 'l17Frodo');
+  if (t === '{t}: another target creature you control gains protection from the card type of your choice until end of turn') { a.acts.push(l17Act({ tap: true, x26NoBot: true, ops: [{ k: 'l17Pippin' }], text: l })); return true; }
+  if (t === '{x}, {t}: put a +1/+1 counter on target creature with power x. activate only as a sorcery') { a.acts.push(l17Act({ tap: true, x26NoBot: true, cond: { sorcery: true }, xc: [{ k: 'xMana', mul: 1 }], l15xMul: 1, ops: [{ k: 'l17Basin' }], text: l })); return true; }
+  if (t === '{x}, {t}, sacrifice ~: add x mana in any combination of colors') { a.acts.push(l17Act({ tap: true, sac: true, x26NoBot: true, xc: [{ k: 'xMana', mul: 1 }], l15xMul: 1, ops: [{ k: 'l17Rockets' }], text: l })); return true; }
+  if (t === '{x}{x}{b}, {t}: amass orcs x. activate only if a creature died this turn') { a.acts.push(l17Act({ tap: true, pips: [['B']], cond: { l17Died: true }, xc: [{ k: 'xMana', mul: 2 }], l15xMul: 2, ops: [{ k: 'l17AmassN', kind: 'Orc', x: true }], text: l })); return true; }
+  if (/^\{5\}\{g\}\{g\}: ~ becomes a bear creature in addition to its other types and gains "~'s power and toughness are each equal to the number of lands you control\.?"\.?$/.test(t)) { a.acts.push(l17Act({ generic: 5, pips: [['G'], ['G']], cond: { l17BotOnce: true }, ops: [{ k: 'l17Beorn' }], text: l })); return true; }
+  if (t === '~ has all activated abilities of all elf cards in your graveyard') return l17Flag(a, 'l17Thran');
+  return false;
+}
+{ const _el17 = eoeLine; eoeLine = function (a, l, PE) { if (l17Line(a, l)) return true; return _el17(a, l, PE); }; }
+
+/* ---------- sentences ---------- */
+function l17Sentence(t) {
+  switch (t) {
+    case "destroy up to one other target creature. its controller amasses goblins x, where x is that creature's power. if you controlled that creature, draw a card": return [{ k: 'l17Azog', tg: 'cre', harm: true }];
+    case 'put a quest counter on ~. if it has six or more quest counters on it, sacrifice it. if you do, search your hand and/or library for a dragon card and put it onto the battlefield. if you search your library this way, shuffle': return [{ k: 'l17Durin' }];
+    case "you may sacrifice another creature. when you do, ~ deals damage equal to that creature's power to another target creature. if excess damage was dealt this way, amass goblins x, where x is that excess damage": return [{ k: 'l17Bolg' }];
+    case 'sacrifice any number of lands. reveal the top x cards of your library, where x is the number of lands sacrificed this way. choose any number of artifact and/or land cards revealed this way. put all nonland cards chosen this way onto the battlefield, then put all land cards chosen this way onto the battlefield tapped, then put the rest on the bottom of your library in a random order': return [{ k: 'l17Hew' }];
+    case 'it deals x damage to each creature': return [{ k: 'l17DmgEachX' }];
+    case "look at the top x cards of your library, where x is that creature's mana value. you may reveal a creature card that doesn't share a creature type with a creature you control from among those cards and put it into your hand. put the rest on the bottom of your library in a random order": return [{ k: 'l17Radagast' }];
+    case 'scry 2, then you may reveal the top card of your library. if a creature card is revealed this way, put it onto the battlefield tapped and attacking. until your next turn, it gains trample if you control a dwarf and hexproof if you control an elf': return [{ k: 'scry', n: 2 }, { k: 'l17Doors' }];
+    case "choose an opponent. at the beginning of that player's next end step, you draw a card if they didn't attack you that turn. otherwise, create three 1/1 white human soldier creature tokens": return [{ k: 'l17Faramir' }];
+    case "target creature you control and up to one other target legendary creature you control each deal damage equal to their power to target creature you don't control": return [{ k: 'l17Rivalry' }];
+    case 'each player sacrifices a creature. if you sacrificed a creature this way, you may return another permanent card from your graveyard to the battlefield': return [{ k: 'l17Rise' }];
+    case 'you may cast an instant or sorcery spell from your hand with mana value less than or equal to that damage without paying its mana cost': return [{ k: 'l15Free', f: 'is', mvCnt: 'x' }];
+    case "put an influence counter on ~ and scry 2. then target opponent may have you draw a card. if that player doesn't, you mill x cards, where x is the number of influence counters on ~, and that player loses life equal to the total mana value of those cards": return [{ k: 'l17PalCtr' }, { k: 'scry', n: 2 }, { k: 'l17Palantir' }];
+    case "look at the top two cards of your library, put them back in any order, then choose land or nonland. an opponent guesses whether the top card of your library is the chosen kind. reveal that card. if they guessed right, remove ~ from combat. otherwise, you draw a card and ~ can't be blocked this turn": return [{ k: 'l17Gollum' }];
+    case 'target opponent gains control of target horse you control. if they do, remove ~ from combat and create three treasure tokens': return [{ k: 'l17FernyHorse' }];
+    case '~ must be blocked this turn if able': return [{ k: 'l17MustT' }];
+    case "~ can't be blocked by more than one creature each combat this turn": return [{ k: 'l17OneBlkT' }];
+  }
+  return null;
+}
+{ const _pe17 = parseEffects; parseEffects = function (s) {
+  if (typeof s !== 'string') return _pe17(s);
+  const t = s.replace(/\s+([.,])/g, '$1').replace(/\s{2,}/g, ' ').trim().replace(/\.$/, '').trim();
+  const w = l17Sentence(t); if (w) return w;
+  return _pe17(s);
+}; }
+L15_FREE_F.is = c => /\b(instant|sorcery)\b/i.test(D(c).type_line || '');
+
+/* ---------- choices of several players ---------- */
+// Witch-king of Angmar: each opponent sacrifices a creature of their choice that dealt combat damage to you this turn
+function l17WKList(s, o) { const ids = G.l17CD && G.l17CD.turn === G.turnsTaken ? (G.l17CD.by[s] || []) : []; return permsOf(o).filter(c => isCreature(c) && ids.includes(c.id)); }
+CHGEN.l17WitchKing = function* (s, op, ctx) {
+  const title = chTitle(ctx, 'Witch-king of Angmar');
+  for (const o of apnapOrder(l17Opps(s))) {
+    const list = l17WKList(s, o); if (!list.length) continue;
+    const c = list.length === 1 ? list[0] : yield { t: 'pick', o, list, title: `${title}: elige qué criatura sacrificas (de las que hicieron daño de combate a ${G.p[s].name})`, ai: l => chAiSac(1)(l)[0] };
+    if (c) { sacrifice(c); log(`${pn(o)} sacrifica ${cn(c)} (${esc(title)}).`); }
+  }
+};
+CHWHO.l17WitchKing = s => l17Opps(s).filter(o => l17WKList(s, o).length > 1);
+// Rise of the Witch-king
+CHGEN.l17Rise = function* (s, op, ctx) {
+  const title = chTitle(ctx, 'Rise of the Witch-king');
+  const picks = yield* chSacPhase(s, aliveSeats(), 'creature', 1, title);
+  const mine = picks.filter(([o]) => o === s).map(([, c]) => c.id);
+  chSacDo(s, picks, title);
+  if (!mine.length) { log(`${pn(s)} no ha sacrificado ninguna criatura: no devuelve nada.`); return; }
+  const list = G.p[s].gy.map(id => G.cards[id]).filter(c => c && !mine.includes(c.id) && isPermDef(D(c)));
+  if (!list.length) return;
+  const c = yield { t: 'pick', o: s, list, may: true, title: `${title}: puedes devolver otra carta de permanente de tu cementerio al campo`, ai: l => bestBy(l, x => value(x) + (D(x).cmc || 0) * 0.3) };
+  if (c && c.zone === 'gy') { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${cn(c)} de su cementerio al campo de batalla.`); }
+};
+CHWHO.l17Rise = () => aliveSeats();
+// Palantír of Orthanc: you choose the opponent, the opponent chooses
+CHGEN.l17Palantir = function* (s, op, ctx) {
+  const title = chTitle(ctx, 'Palantír of Orthanc'); const src = l17Src(ctx);
+  const opps = l17Opps(s); if (!opps.length) return;
+  const X = src ? (src.cnt.influence || 0) : (ctx.l17Infl || 0);
+  const oi = opps.length === 1 ? 0 : yield { t: 'ask', o: s, title: `${title}: elige un oponente objetivo`, labels: opps.map(o => G.p[o].name), ai: () => opps.indexOf(bestBy(opps, o => -G.p[o].life)) };
+  const o = opps[oi] != null ? opps[oi] : opps[0];
+  const i = yield { t: 'ask', o, title: `${title}: ¿dejas que ${G.p[s].name} robe una carta? Si no, muele ${X} y tú pierdes tantas vidas como el valor de maná total de esas cartas`, labels: [`Que ${G.p[s].name} robe una carta`, `Que muela ${X} (pierdo vidas)`], ai: () => (X >= 3 || G.p[o].life <= 3 * X + 6 ? 0 : 1) };
+  if (i === 0) { drawCards(s, 1); log(`${pn(o)} deja que ${pn(s)} robe una carta.`); return; }
+  const ml = millCards(s, X); const n = ml.reduce((q, c) => q + (D(c).cmc || 0), 0);
+  log(`${pn(s)} muele ${ml.length}${ml.length ? ': ' + ml.map(cn).join(', ') : ''}.`);
+  if (n > 0) { loseLife(o, n); log(`${pn(o)} pierde ${n} vidas (${esc(title)}).`, 'bad'); }
+};
+CHWHO.l17Palantir = s => [s, ...l17Opps(s)];
+// Gollum, Scheming Guide
+CHGEN.l17Gollum = function* (s, op, ctx) {
+  const title = chTitle(ctx, 'Gollum'); const g = l17Src(ctx); const lib = G.p[s].lib;
+  const top = lib.slice(0, 2).map(id => G.cards[id]);
+  if (top.length === 2) {
+    const i = yield { t: 'ask', o: s, title: `${title}: ¿qué carta dejas encima de tu biblioteca?`, labels: top.map(c => D(c).name), ai: () => (isLand(top[0]) === isLand(top[1]) ? 0 : (Math.random() < 0.5 ? 0 : 1)) };
+    if (i === 1) { lib[0] = top[1].id; lib[1] = top[0].id; }
+  }
+  const first = lib.length ? G.cards[lib[0]] : null;
+  const kind = yield { t: 'ask', o: s, title: `${title}: elige tierra o no tierra`, labels: ['Tierra', 'No tierra'], ai: () => (first && isLand(first) ? 0 : 1) };
+  const opps = l17Opps(s); const o = g && g.atk != null && opps.includes(g.atk) ? g.atk : opps[0]; if (o == null) return;
+  const guess = yield { t: 'ask', o, title: `${title}: ${G.p[s].name} ha elegido «${kind === 0 ? 'tierra' : 'no tierra'}». ¿Es de ese tipo la carta de arriba de su biblioteca?`, labels: ['Sí, lo es', 'No, no lo es'], ai: () => (Math.random() < 0.5 ? 0 : 1) };
+  const isKind = !!first && (kind === 0 ? isLand(first) : !isLand(first));
+  log(`${pn(s)} revela ${first ? cn(first) : 'nada'} (había elegido ${kind === 0 ? 'tierra' : 'no tierra'}); ${pn(o)} dice que ${guess === 0 ? 'sí' : 'no'}.`);
+  if ((guess === 0) === isKind) { log(`${pn(o)} acierta.`); if (g && g.zone === 'bf') l17RmCombat(g); return; }
+  log(`${pn(o)} falla: ${pn(s)} roba una carta y ${g ? cn(g) : 'Gollum'} no puede ser bloqueada este turno.`); drawCards(s, 1); if (g && g.zone === 'bf') g.unblockTurn = G.turnsTaken;
+};
+CHWHO.l17Gollum = s => [s, ...l17Opps(s)];
+// Faramir: you choose the opponent
+CHGEN.l17Faramir = function* (s, op, ctx) {
+  const opps = l17Opps(s); if (!opps.length) return;
+  const i = opps.length === 1 ? 0 : yield { t: 'ask', o: s, title: `${chTitle(ctx, 'Faramir')}: elige un oponente`, labels: opps.map(o => G.p[o].name), ai: () => opps.indexOf(bestBy(opps, o => permsOf(o).filter(isCreature).reduce((q, c) => q + P(c), 0) + Math.random())) };
+  const o = opps[i] != null ? opps[i] : opps[0];
+  (G.l17Far ||= []).push({ s, o, turn: G.turnsTaken }); log(`${pn(s)} elige a ${pn(o)} (Faramir): en su próximo paso final, ${pn(s)} roba si no le ha atacado; si le ha atacado, crea tres Soldados.`);
+};
+CHWHO.l17Faramir = s => [s];
+for (const k of ['l17WitchKing', 'l17Rise', 'l17Palantir', 'l17Gollum', 'l17Faramir']) XPROMPT[k] = async function (op, pr) { __R(ME, G, await chRunAsync(CHGEN[k](pr.ctx.seat, op, pr.ctx))); render(); };
+
+/* ---------- ops ---------- */
+function l17Dragons(s) { return [...G.p[s].hand, ...G.p[s].lib].map(id => G.cards[id]).filter(c => c && /\bdragon\b/i.test(D(c).type_line || '') && isPermDef(D(c))); }
+function l17DurinPut(s, c) { const fromLib = c && c.zone === 'lib'; if (c) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(c)} en el campo de batalla.`); } shuffle(G.p[s].lib); if (!c) log(`${pn(s)} no encuentra ningún Dragón.`); void fromLib; }
+function l17DurinCtr(ctx) { const src = l17Src(ctx); if (!src || src.zone !== 'bf') return false; addCounters(src, 1, 'quest', true); log(`${cn(src)} recibe un contador de misión (${src.cnt.quest}).`); if ((src.cnt.quest || 0) < 6) return false; sacrifice(src); return src.zone !== 'bf'; }
+function l17Shares(def, s) { const t = creTypes(def); const ch = abOf(def).kw.has('changeling'); return permsOf(s).some(x => isCreature(x) && (ch ? creTypes(D(x)).length > 0 || abOf(D(x)).kw.has('changeling') : (abOf(D(x)).kw.has('changeling') ? t.length > 0 : creTypes(D(x)).some(z => t.includes(z))))); }
+function l17RadaList(ctx) { const s = ctx.seat; const e = ctx.entered ? (G.cards[ctx.entered.id] || ctx.entered) : l17Src(ctx); const X = e ? (D(e).cmc || 0) : 0; const top = l13Dig(s, X); return { top, ok: top.filter(c => isCreatureCard(c) && !l17Shares(D(c), s)), X }; }
+function l17AtkDef(s) { const t = {}; for (const c of permsOf(s)) if (c.atk != null) t[c.atk] = (t[c.atk] || 0) + 1; const k = Object.keys(t).sort((a, b) => t[b] - t[a])[0]; return k != null ? +k : (l17Opps(s)[0] != null ? l17Opps(s)[0] : null); }
+function l17DoorsPut(s, c) {
+  moveCard(c, 'bf', { ctl: s, tapped: true }); if (c.zone !== 'bf') return;
+  const to = l17AtkDef(s); if (to != null && isCreature(c)) (G.fxAddAtk ||= []).push({ id: c.id, to });
+  const kws = []; if (permsOf(s).some(x => x !== c && isCreature(x) && fxIs(x, ['dwarf']))) kws.push('trample'); if (permsOf(s).some(x => x !== c && isCreature(x) && fxIs(x, ['elf']))) kws.push('hexproof');
+  if (kws.length) c.l17Kw = { kws, who: s };
+  log(`${pn(s)} pone ${cn(c)} en el campo girada y atacando${to != null ? ' a ' + pn(to) : ''}${kws.length ? ' (hasta su próximo turno: ' + kws.join(' y ') + ')' : ''}.`);
+}
+function l17BolgDo(s, src, v, t) {
+  const n = Math.max(0, P(v)); log(`${pn(s)} sacrifica ${cn(v)}.`); sacrifice(v);
+  if (!t || t.zone !== 'bf' || !isCreature(t)) return;
+  const lethal = l17Lethal(t, src); const got = l17DmgDelta(t, () => dealDamage(t, n, src)); log(`${src ? cn(src) : 'Bolg'} hace ${n} de daño a ${cn(t)}.`, 'bad');
+  if (got > lethal) l17Amass(s, got - lethal, 'Goblin', 'daño sobrante');
+}
+function l17RivalryDo(s, a, b, t) { const src = [a, b].filter(x => x && x.zone === 'bf' && isCreature(x)); if (!t || t.zone !== 'bf') return; for (const x of src) { const n = Math.max(0, P(x)); if (t.zone !== 'bf') break; dealDamage(t, n, x); log(`${cn(x)} hace ${n} de daño a ${cn(t)}.`, 'bad'); } }
+const l17OppCres = s => permsAll().filter(c => c.ctl !== s && isCreature(c) && !l17Hex(c, s));
+function l17HewDo(s, lands) {
+  for (const x of lands) sacrifice(x); const X = lands.length; if (X) log(`${pn(s)} sacrifica ${X} tierra${X > 1 ? 's' : ''}.`);
+  const top = l13Dig(s, X); for (const c of top) moveCard(c, 'exile'); if (top.length) log(`${pn(s)} revela ${top.map(cn).join(', ')}.`); return top;
+}
+function l17HewPut(s, top, chosen) { const nl = chosen.filter(c => !isLand(c)), ld = chosen.filter(c => isLand(c)); for (const c of nl) moveCard(c, 'bf', { ctl: s }); for (const c of ld) moveCard(c, 'bf', { ctl: s, tapped: true }); if (chosen.length) log(`${pn(s)} pone en el campo ${chosen.map(cn).join(', ')}.`); l15Bottom(top.filter(c => !chosen.includes(c))); }
+function l17GiveHorse(s, h, o, bill) { if (!h || h.zone !== 'bf' || h.ctl !== s || o == null) return; h.ctl = o; h.sick = true; h.atk = null; h.blocking = null; h.stolenBy = null; log(`${pn(o)} gana el control de ${cn(h)}.`); recomputeMods(); if (bill && bill.zone === 'bf') l17RmCombat(bill); applyOp({ k: 'treasure', n: 3 }, { seat: s }, null); }
+EOE_TGT.l17Azog = { target: (op, ctx) => x26TgAi(op, ctx), valid: (op, ctx, x) => { const src = l17Src(ctx); return x26TgOk(op, ctx, x) && (!src || x.card.id !== src.id); } };
+// Legolas: damage equal to his power to up to one target creature (bots skip creatures that are already dying)
+EOE_TGT.l17LegDmg = { valid: (op, ctx, x) => !!(x && x.card && x.card.zone === 'bf' && isCreature(x.card) && !l17Hex(x.card, ctx.seat)), target: (op, ctx) => { const src = l17Src(ctx); const n = src && src.zone === 'bf' ? Math.max(0, P(src)) : 0; if (!n) return null; return bestBy(l17OppCres(ctx.seat).filter(c => toughLeft(c) > 0 && !c.dt), c => value(c) + (l17Lethal(c, src) <= n ? 5 : 0)) || null; } };
+Object.assign(XOPS, {
+  l17Azog(op, ctx, t) { if (!t || t.zone !== 'bf') return; const s = ctx.seat; const X = Math.max(0, P(t)); const o = t.ctl; destroy(t); log(`Se destruye ${cn(t)}.`); l17Amass(o, X, 'Goblin', 'Azog'); if (o === s) drawCards(s, 1); },
+  l17Durin(op, ctx) { const s = ctx.seat; if (!l17DurinCtr(ctx)) return; const c = bestBy(l17Dragons(s), x => value(x) + (D(x).cmc || 0)); l17DurinPut(s, c); },
+  l17Bolg(op, ctx) { const s = ctx.seat; const src = l17Src(ctx); const mine = permsOf(s).filter(x => isCreature(x) && (!src || x.id !== src.id)); const tg = l17OppCres(s).filter(x => !src || x.id !== src.id); let best = null, bv = 0; for (const v of mine) for (const t of tg) { const g = value(t) - value(v) + (v.token ? 2 : 0) + (P(v) >= toughLeft(t) ? 2 : -4); if (g > bv) { bv = g; best = [v, t]; } } if (best) l17BolgDo(s, src, best[0], best[1]); },
+  l17Hew(op, ctx) { const s = ctx.seat; const lands = permsOf(s).filter(isLand); const n = Math.max(0, Math.min(lands.length - 4, 3)); const pick = lands.slice().sort((a, b) => (b.tapped - a.tapped) || (value(a) - value(b))).slice(0, n); const top = l17HewDo(s, pick); l17HewPut(s, top, top.filter(c => isLand(c) || isType(c, 'artifact'))); },
+  l17DmgEachX(op, ctx) { const X = l15XOf(ctx); const src = l17Src(ctx); if (!X) { log('X = 0: no hace daño.'); return; } for (const c of permsAll().filter(isCreature)) dealDamage(c, X, src); log(`${src ? cn(src) : 'El efecto'} hace ${X} de daño a cada criatura.`, 'bad'); },
+  l17Radagast(op, ctx) { const s = ctx.seat; const { top, ok } = l17RadaList(ctx); const c = bestBy(ok, x => value(x)); if (c) { moveCard(c, 'hand'); log(`${pn(s)} revela ${cn(c)} y la pone en su mano.`); } l15Bottom(top.filter(x => x !== c)); },
+  l17Doors(op, ctx) { const s = ctx.seat; const c = G.p[s].lib.length ? G.cards[G.p[s].lib[0]] : null; if (c && isCreatureCard(c)) { log(`${pn(s)} revela ${cn(c)}.`); l17DoorsPut(s, c); } },
+  l17Faramir(op, ctx) { chGo('l17Faramir', ctx.seat, op, ctx); },
+  l17Rivalry(op, ctx) { const s = ctx.seat; const mine = permsOf(s).filter(isCreature); const a = bestBy(mine, x => P(x)); const b = bestBy(mine.filter(x => x !== a && /\blegendary\b/i.test(D(x).type_line || '')), x => P(x)); const tot = [a, b].filter(Boolean).reduce((q, x) => q + Math.max(0, P(x)), 0); const t = bestBy(l17OppCres(s), x => value(x) + (toughLeft(x) <= tot ? 5 : -5)); if (a && t) l17RivalryDo(s, a, b, t); },
+  l17Rise(op, ctx) { chGo('l17Rise', ctx.seat, op, ctx); },
+  l17PalCtr(op, ctx) { const src = l17Src(ctx); if (src && src.zone === 'bf') { addCounters(src, 1, 'influence', true); log(`${cn(src)} recibe un contador de influencia (${src.cnt.influence}).`); } },
+  l17Palantir(op, ctx) { chGo('l17Palantir', ctx.seat, op, ctx); },
+  l17Gollum(op, ctx) { chGo('l17Gollum', ctx.seat, op, ctx); },
+  l17WitchKing(op, ctx) { chGo('l17WitchKing', ctx.seat, op, ctx); },
+  l17FernyHorse(op, ctx) { const s = ctx.seat; const bill = l17Src(ctx); const h = bestBy(permsOf(s).filter(x => x !== bill && fxIs(x, ['horse'])), x => -value(x)); const o = bill && bill.atk != null ? bill.atk : (bill ? l17AtkDef(s) : null); if (!h) { log('No controlas ningún Caballo.'); return; } l17GiveHorse(s, h, o != null ? o : l17Opps(s)[0], bill); },
+  l17MustT(op, ctx) { const c = l17Src(ctx); if (c && c.zone === 'bf') { c.l17MustT = G.turnsTaken; log(`${cn(c)} debe ser bloqueada este turno si es posible.`); } },
+  l17OneBlkT(op, ctx) { const c = l17Src(ctx); if (c && c.zone === 'bf') { c.l17OneBlkT = G.turnsTaken; log(`${cn(c)} no puede ser bloqueada por más de una criatura en cada combate este turno.`); } },
+  l17MayDraw(op, ctx) { drawCards(ctx.seat, 1); log(`${pn(ctx.seat)} roba una carta.`); },
+  l17LegDmg(op, ctx, t) { const src = l17Src(ctx); if (!t || t.zone !== 'bf' || !src || src.zone !== 'bf') return; const n = Math.max(0, P(src)); if (!n) return; dealDamage(t, n, src); log(`${cn(src)} hace ${n} de daño a ${cn(t)}.`, 'bad'); },
+  l17AmassN(op, ctx) { const n = op.x ? l15XOf(ctx) : op.n; l17Amass(ctx.seat, n, op.kind, l17Src(ctx) ? cn(l17Src(ctx)) : ''); },
+  l17Rockets(op, ctx) { const s = ctx.seat; const X = l15XOf(ctx); const p = G.p[s]; p.pool = p.pool || []; for (let i = 0; i < X; i++) p.pool.push({ src: -1, cols: ['W', 'U', 'B', 'R', 'G'], cre: false }); log(`${pn(s)} añade ${X} de maná de cualquier combinación de colores.`); },
+  l17Beorn(op, ctx) { const c = l17Src(ctx); if (!c || c.zone !== 'bf' || c.l17Beorn) return; c.l17Beorn = true; for (const k of ['Creature', 'Bear']) if (!(c.addTypes || []).includes(k)) (c.addTypes ||= []).push(k); recomputeMods(); log(`${cn(c)} se convierte en una criatura Oso con fuerza y resistencia iguales a las tierras de ${pn(c.ctl)} (${P(c)}/${T(c)}).`); },
+  l17GoldIn() {}, l17GoldOut() {}, l17Pippin() {}, l17Basin() {}
+});
+Object.assign(XPROMPT, {
+  async l17Durin(op, pr) { const s = pr.ctx.seat; if (!l17DurinCtr(pr.ctx)) return; const list = l17Dragons(s); const c = list.length ? __R(ME, G, await pickFromList(list, `${pr.title}: busca en tu mano y/o biblioteca un Dragón y ponlo en el campo (Cancelar = ninguno)`)) : null; l17DurinPut(s, c); },
+  async l17Bolg(op, pr) {
+    const s = pr.ctx.seat; const src = l17Src(pr.ctx); const mine = permsOf(s).filter(x => isCreature(x) && (!src || x.id !== src.id)); if (!mine.length) return;
+    if (!__R(ME, G, await askYesNo(pr.title, '¿Sacrificas otra criatura? Si lo haces, Bolg hace tanto daño como su fuerza a otra criatura objetivo.'))) return;
+    const v = mine.length === 1 ? mine[0] : __R(ME, G, await pickFromList(mine, `${pr.title}: elige la criatura que sacrificas`)); if (!v) return;
+    const tg = permsAll().filter(x => isCreature(x) && x !== v && (!src || x.id !== src.id) && !l17Hex(x, s));
+    const n = Math.max(0, P(v)); const t = tg.length ? __R(ME, G, await pickFromList(tg, `${pr.title}: elige la criatura que recibe ${n} de daño`)) : null;
+    l17BolgDo(s, src, v, t);
+  },
+  async l17Hew(op, pr) {
+    const s = pr.ctx.seat; const lands = permsOf(s).filter(isLand); const got = [];
+    for (;;) { const rest = lands.filter(x => !got.includes(x)); if (!rest.length) break; const x = __R(ME, G, await pickFromList(rest, `${pr.title}: elige las tierras que sacrificas (${got.length} elegida${got.length === 1 ? '' : 's'}; Cancelar = terminar)`)); if (!x) break; got.push(x); }
+    const top = l17HewDo(s, got); const ok = top.filter(c => isLand(c) || isType(c, 'artifact')); const ch = [];
+    for (;;) { const rest = ok.filter(x => !ch.includes(x)); if (!rest.length) break; const x = __R(ME, G, await pickFromList(rest, `${pr.title}: elige los artefactos y tierras que pones en el campo (${ch.length}; Cancelar = terminar)`)); if (!x) break; ch.push(x); }
+    l17HewPut(s, top, ch);
+  },
+  async l17Radagast(op, pr) { const s = pr.ctx.seat; const { top, ok, X } = l17RadaList(pr.ctx); log(`${pn(s)} mira ${X} carta${X === 1 ? '' : 's'}.`); const c = ok.length ? __R(ME, G, await pickFromList(ok, `${pr.title}: puedes revelar una criatura que no comparta tipo con las tuyas y ponerla en tu mano (Cancelar = ninguna)`)) : null; if (c) { moveCard(c, 'hand'); log(`${pn(s)} revela ${cn(c)} y la pone en su mano.`); } l15Bottom(top.filter(x => x !== c)); },
+  async l17Doors(op, pr) { const s = pr.ctx.seat; const c = G.p[s].lib.length ? G.cards[G.p[s].lib[0]] : null; if (!c) return; if (!__R(ME, G, await askYesNo(pr.title, `¿Revelas la carta de arriba de tu biblioteca (${D(c).name})? Si es una criatura, entra girada y atacando.`))) return; log(`${pn(s)} revela ${cn(c)}.`); if (isCreatureCard(c)) l17DoorsPut(s, c); },
+  async l17Rivalry(op, pr) {
+    const s = pr.ctx.seat; const mine = permsOf(s).filter(isCreature); if (!mine.length) { toast('No controlas ninguna criatura.'); return; }
+    const a = mine.length === 1 ? mine[0] : __R(ME, G, await pickFromList(mine, `${pr.title}: elige una criatura que controles`)); if (!a) return;
+    const legs = mine.filter(x => x !== a && /\blegendary\b/i.test(D(x).type_line || '')); const b = legs.length ? __R(ME, G, await pickFromList(legs, `${pr.title}: puedes elegir otra criatura legendaria tuya (Cancelar = ninguna)`)) : null;
+    const opp = l17OppCres(s); const t = opp.length ? __R(ME, G, await pickFromList(opp, `${pr.title}: elige la criatura que no controlas que recibe el daño`)) : null; if (!t) return;
+    l17RivalryDo(s, a, b, t);
+  },
+  async l17FernyHorse(op, pr) {
+    const s = pr.ctx.seat; const bill = l17Src(pr.ctx); const hs = permsOf(s).filter(x => x !== bill && fxIs(x, ['horse'])); if (!hs.length) { toast('No controlas ningún Caballo.'); return; }
+    const h = hs.length === 1 ? hs[0] : __R(ME, G, await pickFromList(hs, `${pr.title}: elige el Caballo que das`)); if (!h) return;
+    const opps = l17Opps(s); const i = opps.length === 1 ? 0 : __R(ME, G, await askChoice(`${pr.title}: elige el oponente que gana el control de ${D(h).name}`, opps.map(o => G.p[o].name)));
+    l17GiveHorse(s, h, opps[i] != null ? opps[i] : opps[0], bill);
+  },
+  async l17MayDraw(op, pr) { if (__R(ME, G, await askYesNo(pr.title, '¿Robas una carta?'))) XOPS.l17MayDraw(op, pr.ctx); },
+  async l17GoldIn(op, pr) {
+    const s = pr.ctx.seat; const gb = l17Src(pr.ctx); if (!gb) return; const has = k => (gb.cnt[k] || 0) > 0;
+    const list = permsOf(s).filter(x => x !== gb && Object.keys(x.cnt || {}).some(k => (x.cnt[k] || 0) > 0 && !has(k))); if (!list.length) { toast('Ningún otro permanente tuyo tiene contadores de un tipo que no tenga Goldberry.'); return; }
+    const t = list.length === 1 ? list[0] : __R(ME, G, await pickFromList(list, `${pr.title}: elige el permanente del que mueves los contadores`)); if (!t) return;
+    const ks = Object.keys(t.cnt).filter(k => (t.cnt[k] || 0) > 0 && !has(k)); for (const k of ks) { t.cnt[k]--; gb.cnt[k] = (gb.cnt[k] || 0) + 1; }
+    recomputeMods(); log(`Se mueve un contador de cada tipo (${ks.join(', ')}) de ${cn(t)} a ${cn(gb)}.`);
+  },
+  async l17GoldOut(op, pr) {
+    const s = pr.ctx.seat; const gb = l17Src(pr.ctx); if (!gb) return; const ks = Object.keys(gb.cnt || {}).filter(k => (gb.cnt[k] || 0) > 0); if (!ks.length) { toast('Goldberry no tiene contadores.'); return; }
+    const list = permsOf(s).filter(x => x !== gb); if (!list.length) return; const t = list.length === 1 ? list[0] : __R(ME, G, await pickFromList(list, `${pr.title}: elige el permanente que recibe los contadores`)); if (!t) return;
+    let tot = 0; for (const k of ks) { const mx = gb.cnt[k] || 0; const v = __R(ME, G, await askNumber(`${pr.title}: ¿cuántos contadores «${k === 'p1' ? '+1/+1' : k}» mueves a ${D(t).name}? (tiene ${mx})`, mx, 0)); const n = Math.max(0, Math.min(mx, (v | 0) || 0)); if (n) { gb.cnt[k] -= n; t.cnt[k] = (t.cnt[k] || 0) + n; tot += n; } }
+    recomputeMods(); if (!tot) { log('No se mueve ningún contador.'); return; } log(`Se mueven ${tot} contador${tot > 1 ? 'es' : ''} de ${cn(gb)} a ${cn(t)}.`); drawCards(s, 1); log(`${pn(s)} roba una carta.`);
+  },
+  async l17Pippin(op, pr) {
+    const s = pr.ctx.seat; const src = l17Src(pr.ctx); const list = permsOf(s).filter(x => isCreature(x) && x !== src); if (!list.length) { toast('No controlas otra criatura.'); return; }
+    const t = list.length === 1 ? list[0] : __R(ME, G, await pickFromList(list, `${pr.title}: elige otra criatura que controles`)); if (!t) return;
+    const i = __R(ME, G, await askChoice(`${pr.title}: ${D(t).name} gana protección contra…`, L17_TYPES.map(k => L17_TYPE_ES[k]))); const type = L17_TYPES[i] || 'creature';
+    t.l17Prot = { type, turn: G.turnsTaken }; log(`${cn(t)} gana protección contra ${L17_TYPE_ES[type]} hasta el final del turno.`);
+  },
+  async l17Basin(op, pr) {
+    const s = pr.ctx.seat; const X = l15XOf(pr.ctx); const list = permsAll().filter(x => isCreature(x) && P(x) === X && !l17Hex(x, s)); if (!list.length) { toast(`No hay ninguna criatura con fuerza ${X}.`); return; }
+    const t = list.length === 1 ? list[0] : __R(ME, G, await pickFromList(list, `${pr.title}: elige una criatura con fuerza ${X}`)); if (!t) return; addCounters(t, 1, 'p1', true); log(`${cn(t)} recibe un contador +1/+1.`);
+  }
+});
+Object.assign(XTEXT, {
+  l17Azog: () => 'Destruir hasta otra criatura; su controlador amasa Trasgos X (X = su fuerza); si era tuya, robas',
+  l17Durin: () => 'Contador de misión; con seis, se sacrifica y pones un Dragón de tu mano o biblioteca en el campo',
+  l17Bolg: () => 'Puedes sacrificar otra criatura: daño igual a su fuerza a otra criatura; con daño sobrante, amasas Trasgos',
+  l17Hew: () => 'Sacrificar tierras, revelar tantas cartas y poner en el campo los artefactos y tierras que elijas',
+  l17DmgEachX: () => 'X de daño a cada criatura', l17Radagast: () => 'Mirar X cartas; puedes coger una criatura que no comparta tipo con las tuyas',
+  l17Doors: () => 'Puedes revelar la de arriba: si es criatura, entra girada y atacando', l17Faramir: () => 'Elegir un oponente: en su próximo paso final robas si no te atacó; si te atacó, tres Soldados 1/1',
+  l17Rivalry: () => 'Tus criaturas elegidas hacen daño igual a su fuerza a una criatura que no controlas', l17Rise: () => 'Cada jugador sacrifica una criatura; si tú lo haces, puedes devolver otro permanente de tu cementerio',
+  l17PalCtr: () => 'Un contador de influencia', l17Palantir: () => 'Un oponente elige: robas una carta, o mueles X y él pierde vidas',
+  l17Gollum: () => 'Ordenar dos cartas, elegir tierra o no tierra y que un oponente adivine', l17WitchKing: () => 'Cada oponente sacrifica una criatura que te hizo daño de combate este turno',
+  l17FernyHorse: () => 'Dar un Caballo a un oponente: sale del combate y creas tres Tesoros', l17MustT: () => 'Debe ser bloqueada este turno si es posible',
+  l17OneBlkT: () => 'No puede ser bloqueada por más de una criatura este turno', l17MayDraw: () => 'Puedes robar una carta', l17LegDmg: () => 'Daño igual a su fuerza a hasta una criatura objetivo', l17AmassN: o => `Amasar ${o.kind === 'Goblin' ? 'Trasgos' : 'Orcos'} ${o.x ? 'X' : o.n}`,
+  l17Rockets: () => 'Añadir X maná de cualquier combinación de colores', l17Beorn: () => 'Se convierte en una criatura Oso con F/R igual a tus tierras',
+  l17GoldIn: () => 'Mover a Goldberry un contador de cada tipo que no tenga', l17GoldOut: () => 'Mover contadores de Goldberry a otro permanente tuyo y robar',
+  l17Pippin: () => 'Otra criatura tuya gana protección contra el tipo de carta que elijas', l17Basin: () => 'Un contador +1/+1 en una criatura con fuerza X'
+});
 </script>
 
 <script src="/config.js"></script>
