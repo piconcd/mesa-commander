@@ -4910,7 +4910,7 @@ async function doCombat(s, attacks) {
   for (const a of attacks) { const c = G.cards[a.id]; if (!c || !c.isCmd || c.owner !== s || !c.tapped || !permsOf(s).some(x => AB(x).hauntedOne)) continue; const grp = permsOf(s).filter(x => isCreature(x) && (x === c || shareType(x, c))); grp.forEach(x => { x.tp += 2; x.tkw.push('undying'); }); log(`Haunted One: ${grp.length} criatura${grp.length > 1 ? 's' : ''} de ${pn(s)} obtienen +2/+0 e inmortal hasta el final del turno.`); }
   for (const a of attacks) if (a.pw != null && G.cards[a.pw]) log(`${cn(G.cards[a.id])} ataca a ${cn(G.cards[a.pw])}.`);
   const byDef = {}; attacks.forEach(a => (byDef[a.to] ||= []).push(a.id));
-  for (const d in byDef) { const direct = byDef[d].filter(id => !attacks.some(a => a.id === id && a.pw != null)); if (direct.length) log(`${pn(s)} ataca a ${pn(+d)} con ${direct.map(id => cn(G.cards[id])).join(', ')}.`); if (isBotSeat(+d)) G.p[+d].grudge = s; }
+  for (const d in byDef) { const direct = byDef[d].filter(id => G.cards[id] && !attacks.some(a => a.id === id && a.pw != null)); /* a token can be sacrificed when the attackers become tapped */ if (direct.length) log(`${pn(s)} ataca a ${pn(+d)} con ${direct.map(id => cn(G.cards[id])).join(', ')}.`); if (isBotSeat(+d)) G.p[+d].grudge = s; }
   render();
   if (!isBotSeat(s)) for (const h of humanSeats()) if (h !== s && !byDef[h]) toastTo(h, `${pn(s)} ataca a ${Object.keys(byDef).map(d => pn(+d)).join(' y ')}`);
   if (isBotSeat(s)) __R(ME, G, await reveal({ sub: 'Combate', cards: attacks.map(a => G.cards[a.id]), labels: attacks.map(a => '→ ' + esc(G.p[a.to].name)), title: `${pn(s)} ataca`, lines: [] }));
@@ -18765,6 +18765,197 @@ function l19Line(a, l) {
   return false;
 }
 { const _el19 = eoeLine; eoeLine = function (a, l, PE) { if (l19Line(a, l)) return true; return _el19(a, l, PE); }; }
+/* =====================================================================
+   Tanda 20: cards of the decks that come with the app (the ones that don't need new rules).
+   · Gods: «as long as your devotion to <colour> and <colour> is less than seven, ~ isn't a creature» (Mogis, Athreos).
+   · Athreos: coin counters and «whenever a creature with a coin counter on it dies or is put into exile, return that card
+     to the battlefield under your control».
+   · Arixmethes: a land while it has slumber counters; you may remove one when you cast a spell.
+   · Ob Nixilis, the Fallen; Hidetsugu and Kairi; Flood of Tears; City of Brass; Necropotence; Energybending; Neyam Shai
+     Murad (the other player chooses); The Last Agni Kai (excess damage → {R}); Tato Farmer (rad counters, optional);
+     Questing Beast (damage to a planeswalker); Castle Garenbrig (six {G} only for creatures); Nezahal (exile and return
+     tapped); Archangel of Tithes (paying {1} per blocker while it attacks); Giver of Runes (protection from colorless or a
+     colour); Vorpal Sword (that player loses the game); Peema Aether-Seer (target creature blocks this turn if able);
+     Zhao (nonbasic lands enter tapped; its Mountain line stays pending: it changes land types and abilities);
+     Zellix («choose a background» is a deck-building rule).
+   ===================================================================== */
+const l20Flag = (a, k, v = true) => { a[k] = v; return x26Trig(a, { ev: 'l20flag' }); };
+const l20Src = ctx => ctx && ctx.src ? (G.cards[ctx.src.id] || ctx.src) : null;
+const l20Opps = s => oppsOf(s).filter(alive);
+const L20_COL = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+const L20_COL_ES = { W: 'blanco', U: 'azul', B: 'negro', R: 'rojo', G: 'verde', C: 'incoloro' };
+const l20Hex = (c, s) => c.ctl !== s && (hasKw(c, 'hexproof') || hasKw(c, 'shroud'));
+
+/* ---------- moving cards: Athreos, Nezahal coming back tapped, Zhao ---------- */
+{ const _mv20 = moveCard; moveCard = function (c, to, opts) {
+  const from = c && c.zone; const coin = !!(c && from === 'bf' && c.cnt && c.cnt.coin > 0 && isCreature(c) && !c.token);
+  const r = _mv20.apply(this, arguments);
+  try {
+    if (!G || !c) return r;
+    if (coin && (c.zone === 'gy' || c.zone === 'exile')) { const ath = permsAll().find(x => AB(x).l20Athreos && x.id !== c.id); if (ath) { const s = ath.ctl, card = c, z = c.zone; setTimeout0(() => { if (card.zone === z && alive(s)) { moveCard(card, 'bf', { ctl: s }); log(`${cn(ath)}: ${cn(card)} vuelve al campo bajo el control de ${pn(s)}.`); } }); } }
+    if (from !== 'bf' && c.zone === 'bf') {
+      if (c.l20RetTapped) { c.l20RetTapped = false; c.tapped = true; }
+      if (isLand(c) && !/\bbasic\b/i.test(D(c).type_line || '') && permsAll().some(x => AB(x).l20Zhao)) { c.tapped = true; }
+    }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- Arixmethes, Energybending: types that come and go ---------- */
+{ const _rm20 = recomputeMods; recomputeMods = function () {
+  const r = _rm20.apply(this, arguments);
+  try {
+    if (G) for (const c of permsAll()) {
+      if (AB(c).l20Slumber || c.l20SlOn) { const on = (c.cnt.slumber || 0) > 0; if (on && !c.l20SlOn) { (c.addTypes ||= []).push('Land'); c.enduringNC = true; c.l20SlOn = true; } else if (!on && c.l20SlOn) { const i = (c.addTypes || []).indexOf('Land'); if (i >= 0) c.addTypes.splice(i, 1); c.enduringNC = false; c.l20SlOn = false; } }
+      if (c.l20AllT != null && c.l20AllT !== G.turnsTaken) { c.l20AllT = null; c.addTypes = (c.addTypes || []).filter(t => !['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].includes(t) || c.l20OwnT && c.l20OwnT.includes(t)); }
+    }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _mo20 = manaOf; manaOf = function (c) {
+  const m = _mo20.apply(this, arguments);
+  try { if (G && c && c.l20AllT === G.turnsTaken && isLand(c)) { if (!m) return { cols: ['ANY'], amt: 1, sac: false }; if ((m.amt || 1) === 1 && !m.sac && !m.cols.includes('ANY')) return Object.assign({}, m, { cols: ['ANY'] }); } } catch (e) { console.error(e); }
+  return m;
+}; }
+
+/* ---------- protection from colorless or a colour (Giver of Runes) ---------- */
+{ const _pf20 = l15ProtFrom; l15ProtFrom = function (c, src) {
+  try { if (c && src && c.l20ProtC && c.l20ProtC.turn === G.turnsTaken && c.zone === 'bf') { const cols = D(src).colors || []; if (c.l20ProtC.col === 'C' ? !cols.length : cols.includes(c.l20ProtC.col)) return true; } } catch (e) { console.error(e); }
+  return _pf20.apply(this, arguments);
+}; }
+
+/* ---------- Vorpal Sword: combat damage to a player makes them lose ---------- */
+{ const _dp20 = damagePlayer; damagePlayer = function (s, n, src) {
+  const r = _dp20.apply(this, arguments);
+  try { if (G && G.l17InCD > 0 && src && n > 0 && G.p[s] && !G.p[s].dead && permsAll().some(x => x.att === src.id && x.l20VorpalT === G.turnsTaken)) { log(`Vorpal Sword: ${cn(src)} hace daño de combate a ${pn(s)}, que pierde la partida.`, 'bad'); eliminate(s, 'Vorpal Sword'); } } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- blocks: Archangel of Tithes ({1} per blocker), Peema («blocks this turn if able») ---------- */
+function l20BlockTax(atks) { return atks.reduce((q, a) => q + (a && a.zone === 'bf' && a.atk != null ? (AB(a).l20Tithes || 0) : 0), 0); }
+function l20FixBlocks(d, atks, r, human) {
+  // a creature that must block this turn blocks some attacker it can block
+  const used = new Set(Object.keys(r).map(Number));
+  for (const b of permsOf(d)) { if (b.l20BlkT !== G.turnsTaken || used.has(b.id) || !isCreature(b) || b.tapped) continue; const a = atks.find(x => x && x.zone === 'bf' && canBlock(b, x)); if (a) { r[b.id] = a.id; used.add(b.id); log(`${cn(b)} bloquea a ${cn(a)} porque debe bloquear este turno.`); } }
+  const tax = l20BlockTax(atks); if (!tax) return;
+  let ids = Object.keys(r); let n = ids.length; while (n > 0 && !solve(d, { generic: tax * n, pips: [] })) n--;
+  if (n < ids.length) { for (const b of ids.slice(n)) delete r[b]; log(`${pn(d)} solo puede pagar el impuesto de ${n} bloqueador${n === 1 ? '' : 'es'} (Archangel of Tithes).`); if (human) toastTo(d, `Archangel of Tithes: solo puedes pagar ${n} bloqueador${n === 1 ? '' : 'es'}.`, true); }
+  if (n > 0) { pay(d, solve(d, { generic: tax * n, pips: [] })); log(`${pn(d)} paga {${tax * n}} para bloquear (Archangel of Tithes).`); }
+}
+{ const _ab20 = aiBlocks; aiBlocks = function (d, atks) { const r = _ab20.apply(this, arguments) || {}; try { l20FixBlocks(d, atks, r, false); } catch (e) { console.error(e); } return r; }; }
+{ const _ub20 = userBlocks; userBlocks = async function (d, atks) { const r = __R(ME, G, await _ub20.apply(this, arguments)) || {}; try { l20FixBlocks(d, atks, r, true); } catch (e) { console.error(e); } return r; }; }
+
+/* ---------- lines ---------- */
+function l20Line(a, l) {
+  let m; const t = l.replace(/\s+\./g, '.').replace(/\s{2,}/g, ' ').replace(/\.$/, '').trim();
+  if ((m = t.match(/^as long as your devotion to (white|blue|black|red|green) and (white|blue|black|red|green) is less than seven, ~ isn't a creature$/))) { a.devotionNC = [L20_COL[m[1]], L20_COL[m[2]]]; return true; }
+  if (t === 'whenever a creature with a coin counter on it dies or is put into exile, return that card to the battlefield under your control') return l20Flag(a, 'l20Athreos');
+  if (t === "as long as ~ has a slumber counter on it, it's a land") return l20Flag(a, 'l20Slumber');
+  if (t === 'nonbasic lands enter tapped') return l20Flag(a, 'l20Zhao');
+  if (t === 'choose a background') return l20Flag(a, 'l20Background');
+  if (t === 'whenever you discard a card, exile that card from your graveyard') { a.necroDiscard = true; return true; } // Necropotence: the engine already sends it to exile
+  if (t === 'whenever a land you control enters, you may get two rad counters') return x26Trig(a, { ev: 'enter', who: 'you', types: ['land'], ops: [{ k: 'l20MayRad', n: 2 }] });
+  if (t === 'whenever ~ deals combat damage to an opponent, it deals that much damage to target planeswalker that player controls') { a.combatDmg.push({ k: 'l20QBpw' }); return true; }
+  if (t === '{2}{g}{g}, {t}: add six {g}. spend this mana only to cast creature spells or activate abilities of creatures') { a.acts.push(x26PlainAct({ generic: 2, pips: [['G'], ['G']], tap: true, x26NoBot: true, x26c: {}, x26key: ++X26_ACTKEY, ops: [{ k: 'x26Mana', n: 6, cols: ['G'], cre: true, note: 'solo para criaturas' }], text: l })); return true; }
+  if (t === 'discard three cards: exile ~. return it to the battlefield tapped under its owner\'s control at the beginning of the next end step') { a.acts.push(x26PlainAct({ x26NoBot: true, x26c: {}, x26key: ++X26_ACTKEY, cond: { l20Disc: 3 }, ops: [{ k: 'l20Nezahal' }], text: l })); return true; }
+  if ((m = t.match(/^as long as ~ is attacking, creatures can't block unless their controller pays \{(\d+)\} for each of those creatures$/))) return l20Flag(a, 'l20Tithes', +m[1]);
+  if (t === '{t}: another target creature you control gains protection from colorless or from the color of your choice until end of turn') { a.acts.push(x26PlainAct({ tap: true, x26NoBot: true, x26c: {}, x26key: ++X26_ACTKEY, ops: [{ k: 'l20Giver' }], text: l })); return true; }
+  if (t === '{5}{b}{b}{b}: until end of turn, ~ gains "whenever equipped creature deals combat damage to a player, that player loses the game."' || t === '{5}{b}{b}{b}: until end of turn, ~ gains "whenever equipped creature deals combat damage to a player, that player loses the game"') { a.acts.push(x26PlainAct({ generic: 5, pips: [['B'], ['B'], ['B']], x26NoBot: true, x26c: {}, x26key: ++X26_ACTKEY, ops: [{ k: 'l20Vorpal' }], text: l })); return true; }
+  if (t === 'pay {e}{e}{e}: target creature blocks this turn if able') { a.acts.push(x26PlainAct({ x26NoBot: true, x26c: {}, x26key: ++X26_ACTKEY, xc: [{ k: 'energy', n: 3 }], ops: [{ k: 'l20MustBlock' }], text: l })); return true; }
+  return false;
+}
+{ const _el20 = eoeLine; eoeLine = function (a, l, PE) { if (l20Line(a, l)) return true; return _el20(a, l, PE); }; }
+{ const _lac20 = lotrActCond; lotrActCond = function (k, c, s) { if (k && k.l20Disc && G.p[s].hand.length < k.l20Disc) return `Necesitas ${k.l20Disc} cartas en la mano para descartar.`; return _lac20.apply(this, arguments); }; }
+
+function l20Sentence(t) {
+  switch (t) {
+    case 'you may have target player lose 3 life. if you do, put three +1/+1 counters on ~': return [{ k: 'l20ObNix' }];
+    case "exile the top card of your library. target opponent loses life equal to its mana value. if it's an instant or sorcery card, you may cast it without paying its mana cost": return [{ k: 'l20Hide' }];
+    case "return all nonland permanents to their owners' hands. if you return four or more nontoken permanents you control this way, you may put a permanent card from your hand onto the battlefield": return [{ k: 'l20Flood' }];
+    case 'it deals 1 damage to you': return [{ k: 'l20DmgYou', n: 1 }];
+    case 'exile that card from your graveyard': return [{ k: 'l20ExileThat' }];
+    case 'put a coin counter on another target creature': return [{ k: 'l20Coin' }];
+    case 'you may remove a slumber counter from ~': return [{ k: 'l20RmSlumber' }];
+    case 'lands you control gain all basic land types until end of turn': return [{ k: 'l20AllBasic' }];
+    case 'you may have that player return target permanent card from their graveyard to their hand. if you do, that player chooses a permanent card in your graveyard, then you put it onto the battlefield under your control': return [{ k: 'l20Neyam' }];
+    case 'target creature you control fights target creature an opponent controls. if the creature the opponent controls is dealt excess damage this way, add that much {r}': return [{ k: 'l20Agni' }];
+    case "until end of turn, you don't lose unspent red mana as steps and phases end": return [{ k: 'l20KeepRed' }]; // this engine only empties the mana pool between turns
+  }
+  return null;
+}
+{ const _pe20 = parseEffects; parseEffects = function (s) {
+  if (typeof s !== 'string') return _pe20(s);
+  const t = s.replace(/\s+([.,])/g, '$1').replace(/\s{2,}/g, ' ').trim().replace(/\.$/, '').trim();
+  const w = l20Sentence(t); if (w) return w;
+  return _pe20(s);
+}; }
+
+/* ---------- Neyam Shai Murad: the other player chooses ---------- */
+const l20PermCards = s => G.p[s].gy.map(id => G.cards[id]).filter(c => c && isPermDef(D(c)));
+CHGEN.l20Neyam = function* (s, op, ctx) {
+  const o = ctx.that; if (o == null || o === s || !alive(o)) return; const title = chTitle(ctx, 'Neyam Shai Murad');
+  const theirs = l20PermCards(o), mine = l20PermCards(s); if (!theirs.length || !mine.length) return;
+  const yes = yield { t: 'ask', o: s, title: `${title}: ¿haces que ${G.p[o].name} devuelva un permanente de su cementerio a su mano? Si lo haces, elegirá un permanente de tu cementerio y lo pondrás en el campo`, labels: ['Sí', 'No'], ai: () => (bestBy(mine, c => value(c)) && value(bestBy(mine, c => -value(c))) >= 2 ? 0 : 1) };
+  if (yes !== 0) return;
+  const back = theirs.length === 1 ? theirs[0] : yield { t: 'pick', o: s, list: theirs, title: `${title}: elige la carta de permanente del cementerio de ${G.p[o].name} que vuelve a su mano`, ai: l => bestBy(l, c => -value(c)) };
+  if (!back) return; moveCard(back, 'hand'); log(`${cn(back)} vuelve a la mano de ${pn(o)}.`);
+  const list = l20PermCards(s); if (!list.length) return;
+  const pick = list.length === 1 ? list[0] : yield { t: 'pick', o, list, title: `${title}: elige una carta de permanente del cementerio de ${G.p[s].name} (la pondrá en el campo)`, ai: l => bestBy(l, c => -value(c)) };
+  if (pick) { moveCard(pick, 'bf', { ctl: s }); log(`${pn(o)} elige ${cn(pick)}: ${pn(s)} la pone en el campo.`); }
+};
+CHWHO.l20Neyam = (s, op, ctx) => [s, ctx && ctx.that].filter(x => x != null);
+XPROMPT.l20Neyam = async function (op, pr) { __R(ME, G, await chRunAsync(CHGEN.l20Neyam(pr.ctx.seat, op, pr.ctx))); render(); };
+
+/* ---------- ops ---------- */
+function l20HideDo(s, top, o) { if (!top) return null; if (o != null) { const n = D(top).cmc || 0; if (n) { loseLife(o, n); log(`${pn(o)} pierde ${n} vida${n === 1 ? '' : 's'} (${cn(top)}).`, 'bad'); } } return /\b(instant|sorcery)\b/i.test(D(top).type_line || '') ? top : null; }
+function l20HideTop(s) { const id = G.p[s].lib[0]; if (id == null) return null; const c = G.cards[id]; moveCard(c, 'exile'); log(`${pn(s)} exilia ${cn(c)} de su biblioteca.`); return c; }
+function l20FloodDo(s) { const mine = permsOf(s).filter(c => !isLand(c) && !c.token).length; const list = permsAll().filter(c => !isLand(c)); for (const c of list) moveCard(c, 'hand'); log(`Todos los permanentes que no son tierras vuelven a la mano de sus dueños (${list.length}).`); return mine; }
+function l20AgniDo(s, a, b) {
+  if (!a || !b || a.zone !== 'bf' || b.zone !== 'bf') return; const pa = Math.max(0, P(a)), pb = Math.max(0, P(b)); const lethal = l17Lethal(b, a);
+  const got = l17DmgDelta(b, () => dealDamage(b, pa, a)); dealDamage(a, pb, b); log(`${cn(a)} pelea con ${cn(b)}.`);
+  const ex = got - lethal; if (ex > 0) { const p = G.p[s]; p.pool = p.pool || []; for (let i = 0; i < ex; i++) p.pool.push({ src: -1, cols: ['R'], cre: false }); log(`${pn(s)} añade ${'{R}'.repeat(ex)} por el daño sobrante.`); }
+}
+function l20AgniBot(s) { const mine = permsOf(s).filter(isCreature); const opp = permsAll().filter(c => c.ctl !== s && isCreature(c) && !l20Hex(c, s)); let best = null, bv = -99; for (const a of mine) for (const b of opp) { const v = (P(a) >= toughLeft(b) ? value(b) : 0) - (P(b) >= toughLeft(a) ? value(a) : 0); if (v > bv) { bv = v; best = [a, b]; } } return best; }
+function l20Pws(s, o) { return permsOf(o).filter(isPW); }
+Object.assign(XOPS, {
+  l20ObNix(op, ctx) { const s = ctx.seat; const o = weakestOpp(s); const src = l20Src(ctx); if (o == null) return; loseLife(o, 3); log(`${pn(o)} pierde 3 vidas.`, 'bad'); if (src && src.zone === 'bf') { addCounters(src, 3, 'p1', true); log(`${cn(src)} recibe tres contadores +1/+1.`); } },
+  l20Hide(op, ctx) { const s = ctx.seat; const top = l20HideTop(s); const c = l20HideDo(s, top, weakestOpp(s)); if (c) l15FreeBot(s, [c]); },
+  l20Flood(op, ctx) { const s = ctx.seat; const n = l20FloodDo(s); if (n < 4) return; const c = bestBy(G.p[s].hand.map(id => G.cards[id]).filter(x => x && isPermDef(D(x))), x => value(x) + (D(x).cmc || 0)); if (c) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(c)} en el campo.`); } },
+  l20DmgYou(op, ctx) { const src = l20Src(ctx); damagePlayer(ctx.seat, op.n, src); log(`${src ? cn(src) : 'El efecto'} hace ${op.n} de daño a ${pn(ctx.seat)}.`); },
+  l20ExileThat(op, ctx) { const c = ctx.entered ? (G.cards[ctx.entered.id] || ctx.entered) : null; if (c && c.zone === 'gy') { moveCard(c, 'exile'); log(`${cn(c)} se exilia del cementerio.`); } },
+  l20Coin(op, ctx, t) { if (t && t.zone === 'bf') { addCounters(t, 1, 'coin', true); log(`${cn(t)} recibe un contador de moneda.`); } },
+  l20RmSlumber(op, ctx) { const c = l20Src(ctx); if (c && c.zone === 'bf' && (c.cnt.slumber || 0) > 0) { c.cnt.slumber--; log(`${cn(c)} pierde un contador de letargo (quedan ${c.cnt.slumber}).`); recomputeMods(); } },
+  l20AllBasic(op, ctx) { const s = ctx.seat; for (const c of permsOf(s).filter(isLand)) { c.l20OwnT = (c.addTypes || []).slice(); c.l20AllT = G.turnsTaken; for (const k of ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest']) if (!isType(c, k.toLowerCase())) (c.addTypes ||= []).push(k); } log(`Las tierras de ${pn(s)} tienen todos los tipos básicos hasta el final del turno.`); recomputeMods(); },
+  l20Neyam(op, ctx) { chGo('l20Neyam', ctx.seat, op, ctx); },
+  l20Agni(op, ctx) { const s = ctx.seat; const pr = l20AgniBot(s); if (pr) l20AgniDo(s, pr[0], pr[1]); },
+  l20KeepRed() {},
+  l20MayRad(op, ctx) { const s = ctx.seat; if (G.p[s].life > 15) addPCtr(s, 'rad', op.n); },
+  l20QBpw(op, ctx) { const s = ctx.seat, o = ctx.that, n = ctx.amount || 0; const src = l20Src(ctx); if (o == null || !n) return; const pw = bestBy(l20Pws(s, o), x => value(x)); if (pw) { dealDamage(pw, n, src); log(`${src ? cn(src) : 'El efecto'} hace ${n} de daño a ${cn(pw)}.`, 'bad'); } },
+  l20Nezahal(op, ctx) {}, l20Giver(op, ctx) {}, l20MustBlock(op, ctx) {}, l20Vorpal(op, ctx) { const c = l20Src(ctx); if (c && c.zone === 'bf') { c.l20VorpalT = G.turnsTaken; log(`${cn(c)}: este turno, si la criatura equipada hace daño de combate a un jugador, ese jugador pierde la partida.`); } }
+});
+EOE_TGT.l20Coin = { valid: (op, ctx, x) => { const src = l20Src(ctx); return !!(x && x.card && x.card.zone === 'bf' && isCreature(x.card) && (!src || x.card.id !== src.id) && !l20Hex(x.card, ctx.seat)); }, target: (op, ctx) => { const src = l20Src(ctx); return bestBy(permsAll().filter(c => isCreature(c) && (!src || c.id !== src.id) && !l20Hex(c, ctx.seat) && !(c.cnt.coin > 0)), c => value(c) + (c.ctl !== ctx.seat ? 2 : 0)) || null; } };
+EOE_TGT.l20MustBlock = { valid: (op, ctx, x) => !!(x && x.card && x.card.zone === 'bf' && isCreature(x.card) && !l20Hex(x.card, ctx.seat)), target: () => null };
+XOPS.l20MustBlock = function (op, ctx, t) { if (t && t.zone === 'bf') { t.l20BlkT = G.turnsTaken; log(`${cn(t)} bloquea este turno si es posible.`); } };
+Object.assign(XPROMPT, {
+  async l20ObNix(op, pr) { const s = pr.ctx.seat; const src = l20Src(pr.ctx); const pls = aliveSeats(); if (!__R(ME, G, await askYesNo(pr.title, '¿Haces que un jugador objetivo pierda 3 vidas? Si lo haces, Ob Nixilis recibe tres contadores +1/+1.'))) return; const i = __R(ME, G, await askChoice(`${pr.title}: elige el jugador que pierde 3 vidas`, pls.map(o => G.p[o].name))); const o = pls[i] != null ? pls[i] : l20Opps(s)[0]; if (o == null) return; loseLife(o, 3); log(`${pn(o)} pierde 3 vidas.`, 'bad'); if (src && src.zone === 'bf') { addCounters(src, 3, 'p1', true); log(`${cn(src)} recibe tres contadores +1/+1.`); } },
+  async l20Hide(op, pr) { const s = pr.ctx.seat; const top = l20HideTop(s); if (!top) return; const opps = l20Opps(s); const i = opps.length > 1 ? __R(ME, G, await askChoice(`${pr.title}: elige el oponente que pierde ${D(top).cmc || 0} vidas`, opps.map(o => G.p[o].name))) : 0; const c = l20HideDo(s, top, opps[i] != null ? opps[i] : opps[0]); if (c) __R(ME, G, await l15FreeHuman(s, [c], pr.title)); },
+  async l20Flood(op, pr) { const s = pr.ctx.seat; const n = l20FloodDo(s); if (n < 4) return; const list = G.p[s].hand.map(id => G.cards[id]).filter(x => x && isPermDef(D(x))); const c = list.length ? __R(ME, G, await pickFromList(list, `${pr.title}: puedes poner una carta de permanente de tu mano en el campo (Cancelar = ninguna)`)) : null; if (c) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(c)} en el campo.`); } },
+  async l20RmSlumber(op, pr) { const c = l20Src(pr.ctx); if (!c || c.zone !== 'bf' || !(c.cnt.slumber > 0)) return; if (__R(ME, G, await askYesNo(pr.title, `¿Quitas un contador de letargo a ${D(c).name}? (le quedan ${c.cnt.slumber})`))) XOPS.l20RmSlumber(op, pr.ctx); },
+  async l20Agni(op, pr) { const s = pr.ctx.seat; const mine = permsOf(s).filter(isCreature); const opp = permsAll().filter(c => c.ctl !== s && isCreature(c) && !l20Hex(c, s)); if (!mine.length || !opp.length) { toast('Hace falta una criatura tuya y otra de un oponente.'); return; } const a = mine.length === 1 ? mine[0] : __R(ME, G, await pickFromList(mine, `${pr.title}: elige tu criatura`)); if (!a) return; const b = opp.length === 1 ? opp[0] : __R(ME, G, await pickFromList(opp, `${pr.title}: elige la criatura de un oponente`)); if (!b) return; l20AgniDo(s, a, b); },
+  async l20MayRad(op, pr) { if (__R(ME, G, await askYesNo(pr.title, `¿Recibes ${op.n} contadores de radiación?`))) addPCtr(pr.ctx.seat, 'rad', op.n); },
+  async l20QBpw(op, pr) { const s = pr.ctx.seat, o = pr.ctx.that, n = pr.ctx.amount || 0; const src = l20Src(pr.ctx); if (o == null || !n) return; const list = l20Pws(s, o); if (!list.length) return; const pw = list.length === 1 ? list[0] : __R(ME, G, await pickFromList(list, `${pr.title}: elige el planeswalker que recibe ${n} de daño`)); if (pw) { dealDamage(pw, n, src); log(`${src ? cn(src) : 'El efecto'} hace ${n} de daño a ${cn(pw)}.`, 'bad'); } },
+  async l20Nezahal(op, pr) { const s = pr.ctx.seat; const c = l20Src(pr.ctx); if (!c || c.zone !== 'bf') return; const got = []; for (let i = 0; i < 3; i++) { const rest = G.p[s].hand.map(id => G.cards[id]).filter(x => x && !got.includes(x)); if (!rest.length) break; const x = rest.length === 1 ? rest[0] : __R(ME, G, await pickFromList(rest, `${pr.title}: descarta tres cartas (${i + 1} de 3)`)); if (!x) return; got.push(x); } if (got.length < 3) return; for (const x of got) moveCard(x, 'gy'); log(`${pn(s)} descarta ${got.map(cn).join(', ')}.`); const o = c.owner; moveCard(c, 'exile'); if (c.zone !== 'exile') return; c.fxRetEnd = G.turnsTaken; c.fxRetOwner = o; c.l20RetTapped = true; log(`${cn(c)} se exilia; vuelve girada al principio del próximo paso final.`); },
+  async l20Giver(op, pr) { const s = pr.ctx.seat; const src = l20Src(pr.ctx); const list = permsOf(s).filter(x => isCreature(x) && x !== src); if (!list.length) { toast('No controlas otra criatura.'); return; } const t = list.length === 1 ? list[0] : __R(ME, G, await pickFromList(list, `${pr.title}: elige otra criatura que controles`)); if (!t) return; const keys = ['C', 'W', 'U', 'B', 'R', 'G']; const i = __R(ME, G, await askChoice(`${pr.title}: ${D(t).name} gana protección contra…`, keys.map(k => L20_COL_ES[k]))); const col = keys[i] || 'C'; t.l20ProtC = { col, turn: G.turnsTaken }; log(`${cn(t)} gana protección contra ${col === 'C' ? 'lo incoloro' : 'el ' + L20_COL_ES[col]} hasta el final del turno.`); }
+});
+Object.assign(XTEXT, {
+  l20ObNix: () => 'Puedes hacer que un jugador pierda 3 vidas; si lo haces, tres contadores +1/+1', l20Hide: () => 'Exiliar la de arriba; un oponente pierde su valor de maná; si es instantáneo o conjuro, puedes lanzarlo gratis',
+  l20Flood: () => 'Todo lo que no es tierra vuelve a la mano; con cuatro tuyos, puedes poner un permanente de tu mano', l20DmgYou: o => `${o.n} de daño a ti`,
+  l20ExileThat: () => 'Exiliar esa carta de tu cementerio', l20Coin: () => 'Un contador de moneda en otra criatura', l20RmSlumber: () => 'Puedes quitarle un contador de letargo',
+  l20AllBasic: () => 'Tus tierras tienen todos los tipos básicos hasta el final del turno', l20Neyam: () => 'El jugador recupera un permanente y elige uno de tu cementerio para ti',
+  l20Agni: () => 'Tu criatura pelea con una rival; el daño sobrante te da {R}', l20KeepRed: () => 'No pierdes el maná rojo este turno', l20MayRad: o => `Puedes recibir ${o.n} contadores de radiación`,
+  l20QBpw: () => 'Ese daño también a un planeswalker de ese jugador', l20Nezahal: () => 'Descartar tres: se exilia y vuelve girada en el próximo paso final',
+  l20Giver: () => 'Otra criatura tuya gana protección contra lo incoloro o un color', l20MustBlock: () => 'Una criatura bloquea este turno si puede', l20Vorpal: () => 'Este turno, el daño de combate a un jugador le hace perder'
+});
 </script>
 
 <script src="/config.js"></script>
