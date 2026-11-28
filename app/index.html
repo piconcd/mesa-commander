@@ -18652,6 +18652,119 @@ Object.assign(XPROMPT, {
   }
 });
 Object.assign(XTEXT, { l19Cmd: () => 'Elegir si tu comandante va a la zona de mando' });
+/* =====================================================================
+   Tanda 19 (block 2009–2012 + Commander 2011, group 2): soulbond, metalcraft and «… instead if …».
+   · Soulbond (Avacyn Restored): when a soulbond creature or another creature enters under your control, you may pair
+     them if both are unpaired (people choose; bots pair with their best creature). They stay paired while you control
+     both. «As long as ~ is paired with another creature, both creatures have …», «each of those creatures gets +N/+N»
+     and «each of those creatures has "<activated ability>"».
+   · Metalcraft and other «as long as you control N or more …» statics: «~ gets +N/+N as long as you control three or more
+     artifacts», «~ has flying as long as …», «as long as you control three or more artifacts, ~ gets +N/+N and has …»,
+     «~ gets +N/+N as long as you control a Forest».
+   · Spells and abilities with «A. B instead if <condition>» when A and B are the same effect with other numbers
+     (Galvanic Blast: 2 damage, or 4 with metalcraft). The target is chosen once.
+   ===================================================================== */
+const l19Flag = (a, k, v = true) => { a[k] = v; return x26Trig(a, { ev: 'l19flag' }); };
+
+/* ---------- «as long as you control N or more …» ---------- */
+{ const _fc19 = fxCond; fxCond = function (cond, s, c) {
+  if (typeof cond === 'string' && cond.startsWith('l19n:')) { const [, n, t] = cond.split(':'); return permsOf(s).filter(x => fxIs(x, [t])).length >= +n; }
+  return _fc19.apply(this, arguments);
+}; }
+function l19Self(a, n, type, p, t, kwTxt) {
+  const kws = kwTxt ? kwList(kwTxt) : []; if (kwTxt && kws.join(' and ') !== kwTxt.replace(/,? and |, /g, ' and ')) return false;
+  const k = cdNum(n) || (/^an?$/.test(n) ? 1 : 0); if (!(k > 0)) return false;
+  (a.selfCond ||= []).push({ cond: `l19n:${k}:${FX_SING(type)}`, p: +p || 0, t: +t || 0, kw: kws }); return true;
+}
+
+/* ---------- soulbond ---------- */
+function l19Partner(c) {
+  if (!c || c.l19Pair == null) return null; const p = G.cards[c.l19Pair];
+  if (p && p.zone === 'bf' && c.zone === 'bf' && p.ctl === c.ctl && isCreature(p) && isCreature(c) && p.l19Pair === c.id) return p;
+  c.l19Pair = null; if (p && p.l19Pair === c.id) p.l19Pair = null; return null;
+}
+const l19Unpaired = c => !!c && c.zone === 'bf' && isCreature(c) && !l19Partner(c);
+function l19PairDo(a, b) { if (!l19Unpaired(a) || !l19Unpaired(b) || a === b || a.ctl !== b.ctl) return; a.l19Pair = b.id; b.l19Pair = a.id; log(`${cn(a)} y ${cn(b)} quedan emparejadas.`); recomputeMods(); }
+// what the pair gets from each soulbond creature in it
+function l19PairFx(c) { const p = l19Partner(c); if (!p) return null; const A = AB(c), B = AB(p); return { kw: [...(A.l19PairKw || []), ...(B.l19PairKw || [])], pt: [A.l19PairPT, B.l19PairPT].filter(Boolean), acts: [...(A.l19PairActs || []), ...(B.l19PairActs || [])] }; }
+{ const _kw19 = eoeKw; eoeKw = function (c, k) { try { if (G && c && c.l19Pair != null) { const f = l19PairFx(c); if (f && f.kw.includes(k)) return true; } } catch (e) { console.error(e); } return _kw19.apply(this, arguments); }; }
+{ const _rm19 = recomputeMods; recomputeMods = function () {
+  const r = _rm19.apply(this, arguments);
+  try { if (G && !recomputing) for (const c of permsAll()) { if (c.l19Pair == null) continue; const f = l19PairFx(c); if (!f || !f.pt.length) continue; c.mods ||= newMods(); for (const [p, t] of f.pt) { c.mods.p += p; c.mods.t += t; } } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _ga19 = grantedActs; grantedActs = function (c) { const out = _ga19.apply(this, arguments); try { if (G && c && c.l19Pair != null) { const f = l19PairFx(c); if (f) out.push(...f.acts); } } catch (e) { console.error(e); } return out; }; }
+// entering: pair a soulbond creature with another unpaired creature
+function l19PairCands(c) {
+  const s = c.ctl; if (!l19Unpaired(c)) return [];
+  if (AB(c).l19Soul) return permsOf(s).filter(x => x !== c && l19Unpaired(x));
+  return permsOf(s).filter(x => x !== c && AB(x).l19Soul && l19Unpaired(x));
+}
+{ const _oe19 = onEnter; onEnter = function (c) {
+  const r = _oe19.apply(this, arguments);
+  try { if (G && c && c.zone === 'bf' && isCreature(c) && l19PairCands(c).length) { const cc = c; setTimeout0(() => { if (l19PairCands(cc).length) seatOps(cc.ctl, [{ k: 'l19Pair', id: cc.id }], { seat: cc.ctl, src: cc }, 'Emparejar'); }); } } catch (e) { console.error(e); }
+  return r;
+}; }
+Object.assign(XOPS, { l19Pair(op) { const c = G.cards[op.id]; if (!c) return; const b = bestBy(l19PairCands(c), x => value(x) + P(x)); if (b) l19PairDo(c, b); } });
+Object.assign(XPROMPT, { async l19Pair(op, pr) { const c = G.cards[op.id]; if (!c) return; const list = l19PairCands(c); if (!list.length) return; const b = __R(ME, G, await pickFromList(list, AB(c).l19Soul ? `${D(c).name}: puedes emparejarla con otra criatura tuya sin pareja (Cancelar = no)` : `${D(c).name} ha entrado: puedes emparejarla con tu criatura con «emparejar» (Cancelar = no)`)); if (b) l19PairDo(c, b); } });
+Object.assign(XTEXT, { l19Pair: () => 'Puedes emparejarla con otra criatura' });
+
+/* ---------- «A. B instead if <condition>» ---------- */
+function l19SameShape(x, y) { if (!x || !y || x.k !== y.k) return false; const ks = new Set([...Object.keys(x), ...Object.keys(y)]); for (const k of ks) { if (['n', 'p', 't', 'amt'].includes(k)) continue; if (JSON.stringify(x[k]) !== JSON.stringify(y[k])) return false; } return true; }
+// the two sentences arrive together only as a whole line, so a spell's line is read here
+function l19Instead(t) {
+  const m = t.match(/^(.+?)\. (?:[a-z][a-z' ,-]{2,30} — )?(.+?) instead if (.+)$/);
+  if (!m || /\binstead\b/.test(m[1])) return null;
+  const cnd = cdCond(m[3]); if (!cnd) return null;
+  const A = parseEffects(m[1]), B = parseEffects(m[2]);
+  return A.length === 1 && B.length === 1 && !A[0].cnd && !B[0].cnd && l19SameShape(A[0], B[0]) ? Object.assign({}, A[0], { l19Alt: { cnd, op: B[0] } }) : null;
+}
+// …and when the other version is the line before («~ deals 2 damage to any target.» + «~ deals 4 damage instead if …»),
+// once the whole spell has been read: the spell's effects are put together after all its lines
+const L19_DONE = new WeakSet();
+function l19PrevLine(d, b) {
+  const name = (d.name || '').toLowerCase(); const lines = String(d.oracle_text || '').toLowerCase().split('\n').map(l => l.replace(/\([^)]*\)/g, '').split(name).join('~').replace(/^[a-z][a-z' ,-]{2,30} — /, '').trim().replace(/\.$/, ''));
+  const i = lines.findIndex(l => l.startsWith(b + ' instead if')); return i > 0 ? lines[i - 1] : null;
+}
+{ const _ab19 = abOf; abOf = function (d) {
+  const a = _ab19.apply(this, arguments);
+  try {
+    if (a && a !== EMPTY_AB && !L19_DONE.has(a)) {
+      L19_DONE.add(a);
+      if (/\b(instant|sorcery)\b/i.test((d && d.type_line) || '') && (a.unparsed || []).length && (a.spell || []).length) for (let i = a.unparsed.length - 1; i >= 0; i--) {
+        const m = String(a.unparsed[i]).replace(/\.$/, '').trim().match(/^(.+?) instead if (.+)$/); if (!m || /\binstead\b/.test(m[1])) continue;
+        const cnd = cdCond(m[2]); if (!cnd) continue; let B = parseEffects(m[1]); const j = a.spell.length - 1; const A = a.spell[j];
+        // «~ deals 4 damage» leaves out what the line before says («… to any target»): only the numbers change
+        if (!B.length) { const prev = l19PrevLine(d, m[1]); if (prev) { const re = new RegExp('^' + m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\b(\d+|a|an|one|two|three|four|five|six|seven|x)\b/g, '(?:\\d+|a|an|one|two|three|four|five|six|seven|x)')); const mm = prev.match(re); if (mm) B = parseEffects(m[1] + prev.slice(mm[0].length)); } }
+        if (B.length === 1 && !B[0].cnd && A && !A.cnd && !A.l19Alt && l19SameShape(A, B[0])) { a.spell[j] = Object.assign({}, A, { l19Alt: { cnd, op: B[0] } }); a.unparsed.splice(i, 1); }
+      }
+    }
+  } catch (e) { console.error(e); }
+  return a;
+}; }
+{ const _ao19 = applyOp; applyOp = function (op, ctx, t) {
+  if (op && op.l19Alt) { let use = false; try { use = !!cdOk(op.l19Alt.cnd, ctx); } catch (e) { console.error(e); } const o = Object.assign({}, op, use ? op.l19Alt.op : {}); delete o.l19Alt; if (use) log(`Se cumple «${op.l19Alt.cnd.text}».`); return _ao19.call(this, o, ctx, t); }
+  return _ao19.apply(this, arguments);
+}; }
+
+/* ---------- lines ---------- */
+function l19Line(a, l) {
+  let m; const t = l.replace(/\s+\./g, '.').replace(/\s{2,}/g, ' ').replace(/\.$/, '').trim();
+  if (t === 'soulbond') return l19Flag(a, 'l19Soul');
+  if (/\b(instant|sorcery)\b/.test(L15_TL.v) && / instead if /.test(t)) {
+    const op = l19Instead(t); if (op) { a.spell.push(op); return true; }
+  }
+  if ((m = t.match(/^as long as ~ is paired with another creature, (?:both creatures|each of those creatures) (?:have|has) ([a-z ,]+)$/)) && kwList(m[1]).length && kwList(m[1]).join(' and ') === m[1].replace(/,? and |, /g, ' and ')) { a.l19PairKw = kwList(m[1]); return l19Flag(a, 'l19PairOn'); }
+  if ((m = t.match(/^as long as ~ is paired with another creature, each of those creatures gets \+(\d+)\/\+(\d+)$/))) { a.l19PairPT = [+m[1], +m[2]]; return l19Flag(a, 'l19PairOn'); }
+  if ((m = t.match(/^as long as ~ is paired with another creature, each of those creatures has "(.+?)\.?"$/))) { const act = parseAct(m[1], m[1]); if (!act || act.manual) return false; a.l19PairActs = [act]; return l19Flag(a, 'l19PairOn'); }
+  if ((m = t.match(/^~ gets \+(\d+)\/\+(\d+) as long as you control (\w+) or more ([a-z]+)$/))) return l19Self(a, m[3], m[4], m[1], m[2]);
+  if ((m = t.match(/^~ gets \+(\d+)\/\+(\d+) as long as you control an? ([a-z]+)$/))) return l19Self(a, 'a', m[3], m[1], m[2]);
+  if ((m = t.match(/^~ has ([a-z ,]+?) as long as you control (\w+) or more ([a-z]+)$/))) return l19Self(a, m[2], m[3], 0, 0, m[1]);
+  if ((m = t.match(/^as long as you control (\w+) or more ([a-z]+), ~ gets \+(\d+)\/\+(\d+)(?: and has ([a-z ,]+))?$/))) return l19Self(a, m[1], m[2], m[3], m[4], m[5]);
+  if ((m = t.match(/^as long as you control (\w+) or more ([a-z]+), ~ has ([a-z ,]+)$/))) return l19Self(a, m[1], m[2], 0, 0, m[3]);
+  return false;
+}
+{ const _el19 = eoeLine; eoeLine = function (a, l, PE) { if (l19Line(a, l)) return true; return _el19(a, l, PE); }; }
 </script>
 
 <script src="/config.js"></script>
