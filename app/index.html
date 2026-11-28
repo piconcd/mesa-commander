@@ -1734,10 +1734,10 @@ function parseEffects0(s) {
 /* =====================================================================
    Settings, decks, seats
    ===================================================================== */
-const DEF_SET = { cardSize: 'normal', cardsUniform: true, revAll: false, revAuto: '0', stepMode: true, autoDraw: true, autoUntap: true, autoTap: true, assist: true, pauseCounter: true, speed: 'normal', spectate: false, cmdToZone: true, first: 'random', botLevel: 'experto' };
+const DEF_SET = { cardSize: 'normal', cardsUniform: true, revAll: false, revAuto: '0', stepMode: true, autoDraw: true, autoUntap: true, autoTap: true, assist: true, pauseCounter: true, speed: 'normal', spectate: false, cmdToZone: true, cmdAsk: true, first: 'random', botLevel: 'experto' };
 const SET0 = Object.assign({}, DEF_SET, store.get('mpc.settings', {}));
 // Preferences each remote friend sets on their own computer; everything else follows this computer's settings
-const PREF_KEYS = ['revAll', 'revAuto', 'stepMode', 'autoDraw', 'autoUntap', 'autoTap', 'assist', 'pauseCounter', 'cmdToZone'];
+const PREF_KEYS = ['revAll', 'revAuto', 'stepMode', 'autoDraw', 'autoUntap', 'autoTap', 'assist', 'pauseCounter', 'cmdToZone', 'cmdAsk'];
 const PSET = [null, {}, {}, {}];
 const pref = (s, k) => (s && PSET[s] && k in PSET[s]) ? PSET[s][k] : SET0[k];
 const SET = new Proxy(SET0, { get: (t, k) => (ME && PREF_KEYS.includes(k) && PSET[ME] && k in PSET[ME]) ? PSET[ME][k] : t[k] });
@@ -2000,7 +2000,8 @@ function moveCard(c, to, opts = {}) {
   const from = c.zone;
   const intended = to;
   if (c.isCmd && ['hand', 'lib'].includes(to) && !opts.noRedirect && from !== 'cmdz') {
-    if (isBotSeat(c.owner) || pref(c.owner, 'cmdToZone')) to = 'cmdz';
+    if (isBotSeat(c.owner) || (!pref(c.owner, 'cmdAsk') && pref(c.owner, 'cmdToZone'))) to = 'cmdz';
+    else if (pref(c.owner, 'cmdAsk')) { const cc = c, toZ = to; setTimeout0(() => l19CmdAsk(cc, toZ)); } // CR 903.9b: the owner chooses
   }
   if (from === 'bf' && to !== 'bf' && to !== 'exile' && c.unearthed) to = 'exile';
   if (from === 'hand' && to === 'gy' && G.bf.some(id => { const x = G.cards[id]; return x && x.ctl === c.owner && AB(x).necroDiscard; })) to = 'exile';
@@ -4675,10 +4676,10 @@ function sba() {
     for (const c of Object.values(G.cards)) {
       if (!c.mcCommandPending) continue;
       c.mcCommandPending = false;
-      if (c.isCmd && (c.zone === 'gy' || c.zone === 'exile') && alive(c.owner) && (isBotSeat(c.owner) || pref(c.owner, 'cmdToZone'))) {
+      if (c.isCmd && (c.zone === 'gy' || c.zone === 'exile') && alive(c.owner) && (isBotSeat(c.owner) ? l19BotCmd(c) : (!pref(c.owner, 'cmdAsk') && pref(c.owner, 'cmdToZone')))) {
         moveCard(c, 'cmdz', { noRedirect: true }); changed = true;
         log(`${cn(c)} vuelve a la zona de mando.`, 't');
-      }
+      } else if (c.isCmd && (c.zone === 'gy' || c.zone === 'exile') && alive(c.owner) && !isBotSeat(c.owner) && pref(c.owner, 'cmdAsk')) l19CmdAsk(c, c.zone); // CR 903.9a: the owner chooses
     }
     for (const id of [...G.bf]) {
       const c = G.cards[id]; if (!c || c.zone !== 'bf') continue;
@@ -6866,7 +6867,8 @@ function openSettings() {
       ${ck('autoTap', 'Girar maná automáticamente al lanzar', 'Usa tus tierras y fuentes de maná para pagar el coste. Si no llega, el hechizo se lanza igual.')}
       ${ck('assist', 'Asistente de efectos', 'Resuelve los efectos de tus cartas: robos, fichas, rampa, y te pide objetivo para removal y daño.')}
       ${ck('pauseCounter', 'Ventana de respuesta', 'Cuando un bot lanza un hechizo o te ataca y tienes un instantáneo o una carta con destello que puedes pagar, la partida se para para que puedas responder.')}
-      ${ck('cmdToZone', 'Tu comandante vuelve a la zona de mando automáticamente')}
+      ${ck('cmdAsk', 'Preguntarme cada vez si mi comandante va a la zona de mando', 'Cuando muere, lo exilian o lo devuelven a la mano o a la biblioteca. Si lo desactivas, se usa la opción de abajo.')}
+      ${ck('cmdToZone', 'Si no me pregunta: mi comandante va siempre a la zona de mando')}
       ${ck('cardsUniform', 'Mismo tamaño de carta en los tres rivales', 'Si está desactivado, cada panel usa las cartas más grandes que le quepan.')}
       <label style="display:flex;gap:10px;align-items:center;font-size:13.5px"><b style="white-space:nowrap">Tamaño de las cartas</b><select data-set="cardSize" style="width:auto;flex:0 1 320px">${[['peq', 'Pequeño'], ['normal', 'Normal'], ['grande', 'Grande (puede necesitar desplazarse)']].map(([v, l]) => `<option value="${v}"${(SET.cardSize || 'normal') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       ${ck('spectate', 'Modo espectador', 'Un bot juega también tu mazo. Se aplica al empezar una partida nueva.')}
@@ -18514,6 +18516,142 @@ Object.assign(XTEXT, {
   l17GoldIn: () => 'Mover a Goldberry un contador de cada tipo que no tenga', l17GoldOut: () => 'Mover contadores de Goldberry a otro permanente tuyo y robar',
   l17Pippin: () => 'Otra criatura tuya gana protección contra el tipo de carta que elijas', l17Basin: () => 'Un contador +1/+1 en una criatura con fuerza X'
 });
+/* =====================================================================
+   Tanda 18 (block 2009–2012 + Commander 2011, group 1): landwalk, level up, Innistrad werewolves.
+   · Landwalk (islandwalk, swampwalk, forestwalk, mountainwalk, plainswalk): a keyword; the creature can't be blocked
+     while the defending player controls a land of that type (also when it's gained, «gains swampwalk until end of turn»).
+   · Level up: «Level up {cost}» puts a level counter (only as a sorcery; bots use it too, up to the last level that
+     changes something). Each «LEVEL a-b» / «LEVEL n+» block is a version of the card with its own power, toughness and
+     abilities: while it has that many level counters the card uses that version (its name shows the level), so every
+     ability the interpreter can read works for that level. It's the real card again when it leaves the battlefield.
+   · Werewolves: «at the beginning of each upkeep, if no spells were cast last turn, transform ~» and «… if a player cast
+     two or more spells last turn, transform ~», counting the spells of the previous turn.
+   ===================================================================== */
+const l18Flag = (a, k, v = true) => { a[k] = v; return x26Trig(a, { ev: 'l18flag' }); };
+
+/* ---------- landwalk ---------- */
+const L18_WALK = { islandwalk: 'island', swampwalk: 'swamp', forestwalk: 'forest', mountainwalk: 'mountain', plainswalk: 'plains' };
+for (const k of Object.keys(L18_WALK)) if (!KW_LIST.includes(k)) KW_LIST.push(k);
+Object.assign(KW_ES, { islandwalk: 'camina por islas', swampwalk: 'camina por pantanos', forestwalk: 'camina por bosques', mountainwalk: 'camina por montañas', plainswalk: 'camina por llanuras' });
+function l18Walked(b, a) { for (const [k, t] of Object.entries(L18_WALK)) if (hasKw(a, k) && permsOf(b.ctl).some(x => isLand(x) && isType(x, t))) return k; return null; }
+{ const _cb18 = canBlock; canBlock = function (b, a) { try { if (G && a && b && l18Walked(b, a)) return false; } catch (e) { console.error(e); } return _cb18.apply(this, arguments); }; }
+
+/* ---------- level up ---------- */
+const L18_SPLIT = new WeakMap(), L18_BASE = new WeakMap(), L18_LVD = new Map();
+function l18Split(d) {
+  if (!d || d.l18Of || typeof d.oracle_text !== 'string' || !/(^|\n)LEVEL \d+(?:-\d+|\+)\s*(\n|$)/i.test(d.oracle_text)) return null;
+  if (L18_SPLIT.has(d)) return L18_SPLIT.get(d);
+  const base = [], br = []; let cur = null;
+  for (const ln of d.oracle_text.split('\n')) {
+    const m = ln.trim().match(/^LEVEL (\d+)(?:-(\d+)|\+)$/i);
+    if (m) { cur = { min: +m[1], max: m[2] ? +m[2] : 999, pt: null, lines: [] }; br.push(cur); continue; }
+    if (!cur) { base.push(ln); continue; }
+    if (!cur.pt && /^\d+\/\d+$/.test(ln.trim())) { cur.pt = ln.trim().split('/'); continue; }
+    cur.lines.push(ln);
+  }
+  const r = br.length && /(^|\n)level up\b/i.test(base.join('\n')) ? { base, br } : null;
+  L18_SPLIT.set(d, r); return r;
+}
+// Scryfall's keyword list covers every level: each version keeps only the keywords written in its own lines
+const l18Kw = (d, lines) => { const t = lines.join('\n').toLowerCase(); return (d.kw || []).filter(k => { const w = String(k).toLowerCase(); return w === 'level up' || t.split(/[^a-z ]+/).some(part => (' ' + part + ' ').includes(' ' + w + ' ')); }); };
+function l18BaseDef(d, sp) { let x = L18_BASE.get(d); if (!x) { x = Object.assign({}, d, { oracle_text: sp.base.join('\n'), kw: l18Kw(d, sp.base) }); L18_BASE.set(d, x); } return x; }
+const l18LvName = (name, b) => `${name} (nivel ${b.min}${b.max >= 999 ? '+' : '-' + b.max})`;
+function l18MkLv(d, b) {
+  const nm = l18LvName(d.name, b); let x = L18_LVD.get(nm);
+  if (!x) { const txt = [...l18Split(d).base, ...b.lines].join('\n').split(d.name).join('this creature'); x = Object.assign({}, d, { name: nm, oracle_text: txt, power: b.pt ? b.pt[0] : d.power, toughness: b.pt ? b.pt[1] : d.toughness, kw: l18Kw(d, [...l18Split(d).base, ...b.lines]), l18Of: d.name }); L18_LVD.set(nm, x); }
+  return x;
+}
+function l18LvDef(d, b) { const x = l18MkLv(d, b); if (!G.defs[x.name]) G.defs[x.name] = x; return x.name; }
+// the card at level 0 reads only the lines before the first «LEVEL» block
+{ const _ab18 = abOf; abOf = function (d) { const sp = l18Split(d); if (sp) return _ab18.call(this, l18BaseDef(d, sp)); return _ab18.apply(this, arguments); }; }
+// the card checker also reads every level block
+{ const _ad18 = auditDef; auditDef = function (d) {
+  const r = _ad18.apply(this, arguments);
+  try { const sp = l18Split(d); if (sp && r) for (const b of sp.br) { const x = l18MkLv(d, b); const rr = _ad18.call(this, x); const tag = `[nivel ${b.min}${b.max >= 999 ? '+' : '-' + b.max}] `; for (const i of rr.issues || []) if (!(r.issues || []).includes(i)) r.issues.push(tag + i); for (const m of abOf(x).manual || []) r.issues.push(tag + 'a mano: ' + m); } } catch (e) { console.error(e); }
+  return r;
+}; }
+const l18Level = c => (c && c.cnt && c.cnt.level) || 0;
+function l18Sync(c) {
+  const real = c.l18Real || c.n; const d = G.defs[real]; const sp = l18Split(d); if (!sp) return false;
+  const L = l18Level(c); const b = sp.br.find(x => L >= x.min && L <= x.max);
+  const want = b ? l18LvDef(d, b) : real; if (c.n === want) return false;
+  const was = cn(c); c.n = want; c.l18Real = b ? real : null;
+  if (b) log(`${was} llega al nivel ${b.min}${b.max >= 999 ? '+' : '-' + b.max}: ahora es ${D(c).power}/${D(c).toughness}.`);
+  return true;
+}
+const l18TopLevel = c => { const sp = l18Split(G.defs[c.l18Real || c.n]); return sp ? Math.max(...sp.br.map(b => b.min)) : 0; };
+{ const _rm18 = recomputeMods; recomputeMods = function () {
+  const r = _rm18.apply(this, arguments);
+  try { if (G) { let ch = false; for (const c of permsAll()) if (c.l18Real || l18Split(D(c))) ch = l18Sync(c) || ch; if (ch) _rm18.apply(this, arguments); } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _mv18 = moveCard; moveCard = function (c, to, opts) { try { if (c && c.zone === 'bf' && to !== 'bf' && c.l18Real) { c.n = c.l18Real; c.l18Real = null; } } catch (e) { console.error(e); } return _mv18.apply(this, arguments); }; }
+{ const _lac18 = lotrActCond; lotrActCond = function (k, c, s) { if (k && k.l18Lv && c && isBotSeat(s) && l18Level(c) >= l18TopLevel(c)) return 'Ya está en su último nivel.'; return _lac18.apply(this, arguments); }; }
+
+/* ---------- werewolves: the spells cast during the previous turn ---------- */
+{ const _bt18 = beginTurn; beginTurn = function (s) {
+  let st = null;
+  try { if (G) { if (G.l18Had) { const ns = G.p.map(q => q.castThisTurn || 0); st = { total: ns.reduce((q, n) => q + n, 0), max: Math.max(0, ...ns) }; } G.l18Had = true; } } catch (e) { console.error(e); }
+  const r = _bt18.apply(this, arguments);
+  try {
+    if (st) {
+      const flip = permsAll().filter(c => (AB(c).l18WolfF && st.total === 0) || (AB(c).l18WolfB && st.max >= 2));
+      for (const c of flip) { const was = cn(c); if (tfInPlace(c)) log(st.total === 0 ? `Nadie lanzó hechizos el turno pasado: ${was} se transforma.` : `Un jugador lanzó dos o más hechizos el turno pasado: ${was} se transforma.`); }
+      if (flip.length) recomputeMods();
+    }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- lines ---------- */
+function l18Line(a, l) {
+  let m; const t = l.replace(/\s+\./g, '.').replace(/\s{2,}/g, ' ').replace(/\.$/, '').trim();
+  if ((m = t.match(/^level up ((?:\{[^}]+\})+)$/))) { const pc = parseCost(m[1]); a.acts.push({ generic: pc.generic, pips: pc.pips, tap: false, sac: false, sacOther: null, life: 0, ops: [{ k: 'l18LvlUp' }], cond: { sorcery: true, l18Lv: true }, text: 'Subir de nivel ' + m[1].toUpperCase(), rmCtr: null, discard: 0 }); return true; }
+  if (t === 'at the beginning of each upkeep, if no spells were cast last turn, transform ~') return l18Flag(a, 'l18WolfF');
+  if (t === 'at the beginning of each upkeep, if a player cast two or more spells last turn, transform ~') return l18Flag(a, 'l18WolfB');
+  if ((m = t.match(/^each other creature you control that's an? ([a-z]+) or an? ([a-z]+) gets \+(\d+)\/\+(\d+)$/))) { a.anthems.push({ p: +m[3], t: +m[4], other: true, f: m[1] + ' or ' + m[2], kw: [] }); return true; }
+  return false;
+}
+{ const _el18 = eoeLine; eoeLine = function (a, l, PE) { if (l18Line(a, l)) return true; return _el18(a, l, PE); }; }
+
+Object.assign(XOPS, {
+  l18LvlUp(op, ctx) { const c = ctx.src ? (G.cards[ctx.src.id] || ctx.src) : null; if (!c || c.zone !== 'bf') return; addCounters(c, 1, 'level', true); log(`${cn(c)} sube de nivel (${l18Level(c)}).`); recomputeMods(); }
+});
+Object.assign(XTEXT, { l18LvlUp: () => 'Un contador de nivel' });
+/* =====================================================================
+   Commander: the owner chooses whether it goes to the command zone (CR 903.9a and 903.9b).
+   When your commander goes to the graveyard or to exile, or would go to your hand or library, the game asks you
+   (preference «cmdAsk», on by default; with it off, «cmdToZone» decides as before). If you leave it in exile under a
+   Banishing Light-style effect, it comes back when that permanent leaves the battlefield. Bots send it to the
+   command zone, except when an «until ~ leaves the battlefield» effect will bring it back and they have already
+   cast it twice or more from the command zone.
+   ===================================================================== */
+function l19UntilSrc(c) { return permsAll().find(x => (x.grasped || []).includes(c.id) && (x.oring || AB(x).graspFate)) || null; }
+const L19_TO = { gy: 'al cementerio', exile: 'al exilio', hand: 'a tu mano', lib: 'a tu biblioteca' };
+const L19_IN = { gy: 'en el cementerio', exile: 'en el exilio', hand: 'en la mano', lib: 'en la biblioteca' };
+function l19BotCmd(c) {
+  const u = c.zone === 'exile' ? l19UntilSrc(c) : null;
+  if (u && (((G.p[c.owner] || {}).cmdCasts || {})[c.id] || 0) >= 2) { log(`${pn(c.owner)} deja a ${cn(c)} en el exilio: volverá cuando ${cn(u)} deje el campo.`); return false; }
+  return true;
+}
+function l19CmdAsk(c, from) {
+  if (!G || !c || !c.isCmd || c.zone !== from || c.l19Ask || !alive(c.owner)) return;
+  c.l19Ask = true; seatOps(c.owner, [{ k: 'l19Cmd', id: c.id, from }], { seat: c.owner }, `Tu comandante: ${D(c).name}`);
+}
+function l19ToCmd(c) { moveCard(c, 'cmdz', { noRedirect: true }); log(`${cn(c)} va a la zona de mando.`, 't'); }
+Object.assign(XOPS, { l19Cmd(op) { const c = G.cards[op.id]; if (!c) return; c.l19Ask = false; if (c.isCmd && c.zone === op.from) l19ToCmd(c); } });
+Object.assign(XPROMPT, {
+  async l19Cmd(op, pr) {
+    const c = G.cards[op.id]; if (!c) return; c.l19Ask = false; if (!c.isCmd || c.zone !== op.from) return;
+    const u = op.from === 'exile' ? l19UntilSrc(c) : null;
+    const sub = u ? `Si lo dejas en el exilio, volverá al campo cuando ${D(u).name} deje el campo. En la zona de mando podrás lanzarlo otra vez pagando el impuesto de comandante.`
+      : `Ha ido ${L19_TO[op.from] || 'a otra zona'}. En la zona de mando podrás lanzarlo otra vez pagando el impuesto de comandante.`;
+    if (__R(ME, G, await askYesNo(`${D(c).name}: ¿lo mandas a la zona de mando?`, sub))) { if (c.zone === op.from) { l19ToCmd(c); sba(); } }
+    else log(`${pn(c.owner)} deja a ${cn(c)} ${L19_IN[op.from] || ''}.`);
+    render();
+  }
+});
+Object.assign(XTEXT, { l19Cmd: () => 'Elegir si tu comandante va a la zona de mando' });
 </script>
 
 <script src="/config.js"></script>
