@@ -1741,10 +1741,10 @@ function parseEffects0(s) {
 /* =====================================================================
    Settings, decks, seats
    ===================================================================== */
-const DEF_SET = { cardSize: 'normal', cardsUniform: true, revAll: false, revAuto: '0', stepMode: true, autoDraw: true, autoUntap: true, autoTap: true, assist: true, pauseCounter: true, speed: 'normal', spectate: false, cmdToZone: true, cmdAsk: true, first: 'random', botLevel: 'experto' };
+const DEF_SET = { cardSize: 'normal', cardsUniform: true, revAll: false, revAuto: '0', stepMode: true, autoDraw: true, autoUntap: true, autoTap: true, assist: true, pauseCounter: true, respAb: true, speed: 'normal', spectate: false, cmdToZone: true, cmdAsk: true, first: 'random', botLevel: 'experto' };
 const SET0 = Object.assign({}, DEF_SET, store.get('mpc.settings', {}));
 // Preferences each remote friend sets on their own computer; everything else follows this computer's settings
-const PREF_KEYS = ['revAll', 'revAuto', 'stepMode', 'autoDraw', 'autoUntap', 'autoTap', 'assist', 'pauseCounter', 'cmdToZone', 'cmdAsk'];
+const PREF_KEYS = ['revAll', 'revAuto', 'stepMode', 'autoDraw', 'autoUntap', 'autoTap', 'assist', 'pauseCounter', 'respAb', 'cmdToZone', 'cmdAsk'];
 const PSET = [null, {}, {}, {}];
 const pref = (s, k) => (s && PSET[s] && k in PSET[s]) ? PSET[s][k] : SET0[k];
 const SET = new Proxy(SET0, { get: (t, k) => (ME && PREF_KEYS.includes(k) && PSET[ME] && k in PSET[ME]) ? PSET[ME][k] : t[k] });
@@ -4307,7 +4307,7 @@ async function castSpell(s, c, opts = {}) {
   c.fbExile = c.zone === 'gy' && !opts.noFbExile && !!abOf(d).flashback; c.castFromGy = c.zone === 'gy'; c.castBy = s;
   c.noCounter = G.p[s].ncNext === G.turnsTaken; if (c.noCounter) G.p[s].ncNext = null;
   if (c.zone === 'gy' && !abOf(d).flashback && abOf(d).escape && !opts.free) { escapeExile(s, c); c.escaped = true; }
-  if (abOf(d).choiceCost && !opts.free) __R(ME, G, await payChoiceCost(s, c));
+  if (abOf(d).choiceCost) __R(ME, G, await payChoiceCost(s, c));
   if (abOf(d).replicateHorror) __R(ME, G, await chooseReplicate(s, c));
   const stormCount = G.p[s].castThisTurn || 0;
   G.p[s].castThisTurn = stormCount + 1;
@@ -4627,7 +4627,7 @@ async function responseWindow(s, c) {
   const uncounterable = AB(c).uncounterable || c.noCounter;
   const order = [1, 2, 3, 0].map(i => (s + i) % 4).filter(o => o !== s && alive(o));
   const counterOf = x => AB(x).spell.find(q => q.k === 'counter');
-  const fitsCounter = (x) => { if (uncounterable) return false; const op = counterOf(x); if (!op) return false; if (op.f === 'noncreature' && isCre) return false; if (op.f === 'creature' && !isCre) return false; if (op.f === 'instant or sorcery' && !/instant|sorcery/i.test(d.type_line)) return false; if (op.f === 'sorcery' && !/sorcery/i.test(d.type_line)) return false; if (op.ptMax != null && !(isCre && (basePT(d.power) <= op.ptMax || basePT(d.toughness) <= op.ptMax))) return false; return true; };
+  const fitsCounter = (x) => { if (uncounterable) return false; const op = counterOf(x); if (!op) return false; if (op.l27 && !l27Counter(op, s, c, x)) return false; if (op.f === 'noncreature' && isCre) return false; if (op.f === 'creature' && !isCre) return false; if (op.f === 'instant or sorcery' && !/instant|sorcery/i.test(d.type_line)) return false; if (op.f === 'sorcery' && !/sorcery/i.test(d.type_line)) return false; if (op.ptMax != null && !(isCre && (basePT(d.power) <= op.ptMax || basePT(d.toughness) <= op.ptMax))) return false; return true; };
   for (const o of order) {
     if (G.over || c.zone !== 'stack') return null;
     if (abolished(o)) continue;
@@ -4638,7 +4638,7 @@ async function responseWindow(s, c) {
       if (typeof ewBotMedic === 'function' && !uncounterable && __R(ME, G, await ewBotMedic(o, s, c))) return o;
       const cs = G.p[o].hand.map(id => G.cards[id]).find(x => fitsCounter(x) && (solve(o, fullCost(x, o)) || (fowOk(o, x) && threat >= 7)));
       if (cs && ((aiExpert(o) && AIX.counter) || Math.random() < (aiHard(o) ? (threat >= 6 ? 1 : 0.7) : 0.75))) {
-        payCardOrAlt(o, cs);
+        payCardOrAlt(o, cs); if (abOf(D(cs)).x26Add) __R(ME, G, await x26PayAdd(o, cs));
         removeFromZone(cs); cs.zone = null; putZone(cs, 'gy');
         log(`${pn(o)} contrarresta ${cn(c)} con ${cn(cs)}.`, 'bad');
         toastTo(s, `${pn(o)} contrarresta tu ${cn(c)}`, true);
@@ -4657,6 +4657,7 @@ async function responseWindow(s, c) {
         if (pick.zone === 'bf' && AB(pick).ewMedic && typeof ewMedicTry === 'function') { if (uncounterable) { toast('Este hechizo no se puede contrarrestar.', true); break; } if (__R(ME, G, await ewMedicTry(o, s, pick, c))) return o; continue; }
         if (fitsCounter(pick)) {
           if (!__R(ME, G, await userPayCardOrAlt(o, pick))) break;
+          if (abOf(D(pick)).x26Add) __R(ME, G, await x26PayAdd(o, pick));
           removeFromZone(pick); pick.zone = null; putZone(pick, 'gy');
           log(`${pn(o)} contrarresta ${cn(c)} con ${cn(pick)}.`, 'good');
           userOps(AB(pick).spell.filter(op => op.k !== 'counter'), { seat: o, src: pick, lastTC: s, that: s, counteredCmc: D(c).cmc || 0 }, pick);
@@ -4844,7 +4845,7 @@ function aiAttacks(s) {
       const evas = c => (blockersOf(o).some(b => canBlock(b, c)) ? 0 : 100) + (hasKw(c, 'trample') ? 5 : 0) + P(c);
       const sub = []; for (const c of free.slice().sort((x, y) => evas(y) - evas(x))) { sub.push(c); if (kills(o, sub)) break; }
       const all = sub.map(c => ({ id: c.id, to: o }));
-      for (const c of mine) if (!sub.includes(c) && ((c.goad && alive(c.goad.by)) || AB(c).mustAttack || G.forceAttack === G.turnsTaken)) all.push({ id: c.id, to: c.goad && alive(c.goad.by) && c.goad.by === o ? (ranked.find(q => q !== o) ?? o) : o });
+      for (const c of mine) if (!sub.includes(c) && ((c.goad && alive(c.goad.by)) || AB(c).mustAttack || c.l27MustT === G.turnsTaken || G.forceAttack === G.turnsTaken)) all.push({ id: c.id, to: c.goad && alive(c.goad.by) && c.goad.by === o ? (ranked.find(q => q !== o) ?? o) : o });
       for (const c of free) if (!sub.includes(c) && !all.some(x => x.id === c.id)) { const q = ranked.find(q => q !== o && good(c, q)); if (q != null) all.push({ id: c.id, to: q }); }
       return keepSafe(s, all, [o], new Set(sub.map(c => c.id)));
     }
@@ -4852,7 +4853,7 @@ function aiAttacks(s) {
   const atks = [];
   for (const c of mine) {
     if (c.goad && alive(c.goad.by)) { const tg = ranked.find(o => o !== c.goad.by) ?? c.goad.by; atks.push({ id: c.id, to: tg }); continue; }
-    const forced = AB(c).mustAttack || G.forceAttack === G.turnsTaken;
+    const forced = AB(c).mustAttack || c.l27MustT === G.turnsTaken || G.forceAttack === G.turnsTaken;
     if (reserve.includes(c) && !forced) continue;
     let tgt = ranked.find(o => good(c, o));
     if (tgt == null && forced) tgt = ranked[0];
@@ -6875,6 +6876,7 @@ function openSettings() {
       ${ck('autoTap', 'Girar maná automáticamente al lanzar', 'Usa tus tierras y fuentes de maná para pagar el coste. Si no llega, el hechizo se lanza igual.')}
       ${ck('assist', 'Asistente de efectos', 'Resuelve los efectos de tus cartas: robos, fichas, rampa, y te pide objetivo para removal y daño.')}
       ${ck('pauseCounter', 'Ventana de respuesta', 'Cuando un bot lanza un hechizo o te ataca y tienes un instantáneo o una carta con destello que puedes pagar, la partida se para para que puedas responder.')}
+      ${ck('respAb', 'Ventana de respuesta también para habilidades', 'Te pregunta cuando una habilidad de otro jugador te hace objetivo a ti, a algo tuyo o a una criatura suya, y tienes con qué responder.')}
       ${ck('cmdAsk', 'Preguntarme cada vez si mi comandante va a la zona de mando', 'Cuando muere, lo exilian o lo devuelven a la mano o a la biblioteca. Si lo desactivas, se usa la opción de abajo.')}
       ${ck('cmdToZone', 'Si no me pregunta: mi comandante va siempre a la zona de mando')}
       ${ck('cardsUniform', 'Mismo tamaño de carta en los tres rivales', 'Si está desactivado, cada panel usa las cartas más grandes que le quepan.')}
@@ -21378,6 +21380,431 @@ function l26Tell(s, c) {
     return h.replace(/<br>→ <b class="lc"[^>]*>[^<]*<\/b>/, '').replace('<div class="stackov"', `<div class="stackov"${ids ? ` data-l26t="${ids}"` : ''}`).replace(/<\/div><\/div>\s*$/, () => `${lines.map(l => `<br>${l}`).join('')}</div></div>`);
   } catch (e) { console.error(e); return h; }
 }; }
+
+/* =====================================================================
+   Tanda 27, part 1: additional costs are paid when the spell is cast (CR 601.2h), also when it's cast without paying its mana
+   cost (CR 118.9d); a countered spell has already paid them and a copy doesn't. If they can't be paid, the spell can't be cast.
+   When there's a choice («… or pay {2}») a person decides.
+   ===================================================================== */
+const L27_N = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
+function l27Cost(t) { // → { what, … } of «as an additional cost to cast this spell, …»
+  let m;
+  if ((m = t.match(/^discard (a|two|three) cards?$/))) return { what: 'discard', n: L27_N[m[1]] };
+  if ((m = t.match(/^sacrifice (an?|two|three) ([a-z]+(?: or [a-z]+)?)$/))) { const f = L27_N[m[1]] > 1 ? m[2].replace(/s\b/g, '') : m[2]; return { what: 'sac', n: L27_N[m[1]], f }; }
+  if (t === 'sacrifice x lands') return { what: 'sac', n: 'x', f: 'land' };
+  if ((m = t.match(/^exile (a|two|three) creature cards? from your graveyard$/))) return { what: 'gy', n: L27_N[m[1]], f: 'creature' };
+  if (t === 'exile x cards from your graveyard') return { what: 'gy', n: 'x' };
+  if (t === 'reveal a creature card from your hand') return { what: 'reveal', f: 'creature' };
+  if ((m = t.match(/^tap (two|three|four|five) untapped creatures you control$/))) return { what: 'tap', n: L27_N[m[1]] };
+  if (t === 'tap any number of untapped creatures you control') return { what: 'tap', n: 'any' };
+  if (t === 'pay x life') return { what: 'life', n: 'x' };
+  return null;
+}
+function l27CostLine(a, t) {
+  let m = t.match(/^as an additional cost to cast this spell, (.+?)(?: or pay ((?:\{[^}]+\})+))?$/); if (!m) return false;
+  if (m[1] === 'pay {4} or sacrifice an artifact or creature') { a.choiceCost = { life: 0, l24Sac: 4 }; return true; }
+  const k = l27Cost(m[1]); if (!k) return false; if (m[2] && k.what === 'sac') return false; // «sacrifice … or pay …» has its own (choiceCost)
+  a.x26Add = Object.assign({ k: 'l27' }, k); if (m[2]) { const pc = parseCost(m[2]); a.x26Add.orPay = { generic: pc.generic, pips: pc.pips, text: m[2].toUpperCase() }; }
+  if (k.what === 'life') a._xlife = true; return true;
+}
+{ const _el27 = eoeLine; eoeLine = function (a, l, PE) { if (l27CostLine(a, l.replace(/\.$/, '').trim())) return true; return _el27(a, l, PE); }; }
+const l27Types = f => f.split(' or ');
+function l27List(s, c, add) {
+  if (add.what === 'discard') return G.p[s].hand.map(id => G.cards[id]).filter(x => x && x !== c);
+  if (add.what === 'sac') return permsOf(s).filter(x => x !== c && l27Types(add.f).some(f => f === 'permanent' || (f === 'creature' ? isCreature(x) : isType(x, f) || creTypes(D(x)).some(z => z.toLowerCase() === f) || (abOf(D(x)).changeling && isCreature(x)))));
+  if (add.what === 'gy') return G.p[s].gy.map(id => G.cards[id]).filter(x => x && x !== c && (!add.f || isCreatureCard(x)));
+  if (add.what === 'reveal') return G.p[s].hand.map(id => G.cards[id]).filter(x => x && x !== c && isCreatureCard(x));
+  if (add.what === 'tap') return permsOf(s).filter(x => isCreature(x) && !x.tapped);
+  return [];
+}
+const l27Need = add => typeof add.n === 'number' ? add.n : add.what === 'reveal' ? 1 : 0;
+const l27Can = (s, c, add) => l27List(s, c, add).length >= l27Need(add);
+{ const _cp27 = x26CanPayAdd; x26CanPayAdd = function (s, c, add) { return add.k === 'l27' ? l27Can(s, c, add) : _cp27.apply(this, arguments); }; }
+// can't be paid in any way: the spell can't be cast
+function l27NoCast(s, c) { const add = c && D(c) && abOf(D(c)).x26Add; return !!(add && !add.optional && !add.orPay && ['l27', 'sacCP', 'exileGy', 'behold', 'blight'].includes(add.k) && !x26CanPayAdd(s, c, add)); }
+// the cheapest things for a bot
+const l27Cheap = (list, n) => list.slice().sort((x, y) => (value(x) + (x.token ? -2 : 0) + (x.isCmd ? 6 : 0)) - (value(y) + (y.token ? -2 : 0) + (y.isCmd ? 6 : 0))).slice(0, n);
+const L27_ASK = { discard: 'elige la carta que descartas', sac: 'elige qué sacrificas', gy: 'elige la carta de tu cementerio que exilias', reveal: 'elige la carta de criatura que enseñas', tap: 'elige la criatura que giras' };
+async function l27Pay(s, c, add) {
+  const bot = isBotSeat(s), name = D(c).name; let list = l27List(s, c, add); c.l27 = null;
+  if (add.what === 'life') {
+    let x = 0; const mx = Math.max(0, G.p[s].life - 1);
+    if (bot) { const ks = AB(c).spell.map(o => o.k); let best = 0; if (ks.some(k => k === 'toxicX' || k === 'x26DestroyAllMv')) for (let v = 1; v <= Math.min(12, G.p[s].life - 6); v++) { let sc = -v * 0.4; for (const y of permsAll()) if (ks.includes('toxicX') ? isCreature(y) && T(y) <= v : (isCreature(y) || isType(y, 'artifact')) && !isLand(y) && (D(y).cmc || 0) <= v) sc += y.ctl === s ? -value(y) * 1.3 : value(y); if (sc > best) { best = sc; x = v; } } else x = Math.max(0, Math.min(5, G.p[s].life - 12)); }
+    else x = Math.max(0, Math.min(mx, +(__R(ME, G, await asSeat(s, () => askNumber(`${name}: paga X vidas`, mx, 0)))) || 0));
+    c.xVal = x; if (x) loseLife(s, x); log(`${pn(s)} paga ${x} vida${x === 1 ? '' : 's'} (${cn(c)}).`); return;
+  }
+  let n = add.n, got = [];
+  if (n === 'x' || n === 'any') {
+    if (bot) n = add.what === 'gy' ? Math.min(list.length, 6) : add.what === 'tap' ? list.length : 0;
+    else n = Math.max(0, Math.min(list.length, +(__R(ME, G, await asSeat(s, () => askNumber(`${name}: ${add.what === 'tap' ? '¿cuántas criaturas giras?' : add.what === 'gy' ? '¿cuántas cartas exilias (X)?' : '¿cuántas tierras sacrificas (X)?'}`, list.length, list.length)))) || 0));
+    c.xVal = n;
+  }
+  if (add.what === 'reveal') n = 1;
+  if (bot) got = add.what === 'reveal' ? [bestBy(list, x => D(x).cmc || 0)].filter(Boolean) : add.what === 'discard' ? list.slice().sort((x, y) => value(x) - value(y)).slice(0, n) : l27Cheap(list, n);
+  else if (list.length <= n) got = list;
+  else for (let k = 0; k < 400 && got.length < n; k++) { const rest = list.filter(x => !got.includes(x)); const x = __R(ME, G, await asSeat(s, () => pickFromList(rest, `${name}: ${L27_ASK[add.what]}${n > 1 ? ` (${got.length + 1} de ${n})` : ''} (coste adicional, obligatorio)`))); if (x) got.push(x); }
+  const first = got[0]; c.l27 = { n: got.length, p: first ? Math.max(0, add.what === 'sac' && first.zone === 'bf' ? P(first) : basePT(D(first).power) || 0) : 0, t: first ? (first.zone === 'bf' ? T(first) : basePT(D(first).toughness) || 0) : 0, mv: first ? D(first).cmc || 0 : 0 };
+  const names = got.map(cn).join(', '); if (!got.length) return;
+  for (const x of got) if (add.what === 'sac') sacrifice(x); else if (add.what === 'discard') moveCard(x, 'gy'); else if (add.what === 'gy') moveCard(x, 'exile'); else if (add.what === 'tap') tapPerm(x);
+  log(`${pn(s)} ${{ sac: 'sacrifica', discard: 'descarta', gy: 'exilia de su cementerio', reveal: 'enseña', tap: 'gira' }[add.what]} ${names} para lanzar ${cn(c)}.`);
+}
+{ const _pa27 = x26PayAdd; x26PayAdd = async function (s, c) {
+  const a = abOf(D(c)), add = a.x26Add; if (!add) return _pa27.apply(this, arguments);
+  // «… or pay {N}»: a person chooses
+  if (add.orPay && !add.optional && x26CanPayAdd(s, c, add)) {
+    const sol = solve(s, { generic: add.orPay.generic, pips: add.orPay.pips }); const bot = isBotSeat(s);
+    const mana = !!sol && (bot ? !['behold', 'exileGy'].includes(add.k) && add.what !== 'gy' : +__R(ME, G, await asSeat(s, () => askChoice(`${D(c).name}: coste adicional`, [l27CostEs(add), `Pagar ${add.orPay.text}`]))) === 1);
+    if (mana) { pay(s, sol); log(`${pn(s)} paga ${add.orPay.text} (coste adicional de ${cn(c)}).`); if (a.x26Team) { const keep = a.x26Add; a.x26Add = null; try { __R(ME, G, await _pa27.call(this, s, c)); } finally { a.x26Add = keep; } } return; }
+  }
+  if (add.k !== 'l27') return __R(ME, G, await _pa27.apply(this, arguments));
+  if (add.orPay && !l27Can(s, c, add)) return; // the mana was part of the cost
+  __R(ME, G, await l27Pay(s, c, add));
+}; }
+function l27CostEs(add) {
+  if (add.k === 'behold') return `Contemplar: ${add.f}`; if (add.k === 'blight') return `Marchitar ${add.n}`; if (add.k === 'exileGy') return `Exiliar ${add.n} cartas de tu cementerio`; if (add.k === 'sacCP') return 'Sacrificar una criatura o un planeswalker';
+  return { discard: add.n === 1 ? 'Descartar una carta' : `Descartar ${add.n} cartas`, sac: 'Sacrificar', gy: 'Exiliar de tu cementerio', tap: 'Girar criaturas', reveal: 'Enseñar una criatura' }[add.what] || 'Coste adicional';
+}
+const l27Why = (s, c) => `No puedes lanzar ${D(c).name}: no puedes pagar su coste adicional.`;
+{ const _cs27a = castSpell; castSpell = async function (s, c, opts) { if (G && c && l27NoCast(s, c)) { if (!isBotSeat(s)) asSeat(s, () => toast(l27Why(s, c), true)); log(`${pn(s)} no puede pagar el coste adicional de ${cn(c)}: no se lanza.`); return false; } return __R(ME, G, await _cs27a.apply(this, arguments)); }; }
+{ const _up27 = userPlay; userPlay = async function (c) { if (G && c && !UI.busy && !isType(c, 'land') && l27NoCast(ME, c)) { toast(l27Why(ME, c), true); return; } return __R(ME, G, await _up27.apply(this, arguments)); }; }
+{ const _uf27 = userCastFree; userCastFree = async function (c) { if (G && c && !UI.busy && l27NoCast(ME, c)) { toast(l27Why(ME, c), true); return; } return __R(ME, G, await _uf27.apply(this, arguments)); }; }
+{ const _uo27 = userResponseOpts; userResponseOpts = function (o, fits) { return _uo27.apply(this, arguments).filter(x => x.zone === 'bf' || !l27NoCast(o, x)); }; }
+{ const _ss27 = spellScore; spellScore = function (s, c) { const r = _ss27.apply(this, arguments); try { const add = G && c && D(c) ? abOf(D(c)).x26Add : null; if (add && add.k === 'l27') { if (!add.orPay && !l27Can(s, c, add)) return -200; if (typeof r === 'number' && add.what === 'sac' && typeof add.n === 'number') { const ch = l27Cheap(l27List(s, c, add), add.n); return r - ch.reduce((q, x) => q + Math.max(0, value(x) * (isLand(x) ? 0.5 : 1)), 0); } if (typeof r === 'number' && add.what === 'discard') return r - 3 * add.n; if (add.what === 'sac' && add.n === 'x') return -50; } } catch (e) { console.error(e); } return r; }; }
+// life paid as X: the effects no longer ask for it
+XOPS.toxicX = function (op, ctx) { const X = ctx.amount || 0; if (X) toxicApply(X); };
+XPROMPT.toxicX = async function (op, pr) { const X = pr.ctx.amount || 0; if (X) toxicApply(X); };
+XPROMPT.hatred = async function (op, pr) { const X = pr.ctx.amount || 0; const l = permsAll().filter(isCreature); const t = l.length ? __R(ME, G, await pickFromList(l, 'Hatred: elige la criatura que obtiene +X/+0')) : null; if (t) { t.tp += X; log(`${cn(t)} obtiene +${X}/+0 hasta el final del turno.`); } };
+L26_PRE.hatred = async function (op, pr) { const l = permsAll().filter(isCreature); if (l.length) __R(ME, G, await pickFromList(l, 'Hatred: elige la criatura que obtiene +X/+0')); };
+XTEXT.hatred = () => 'Una criatura obtiene +X/+0 (X = las vidas pagadas)'; XTEXT.toxicX = () => 'Todas las criaturas obtienen -X/-X (X = las vidas pagadas)';
+/* effects that look at what was sacrificed, exiled, revealed or tapped */
+const l27Paid = ctx => { const c = ctx && ctx.src ? G.cards[ctx.src.id] || ctx.src : null; return (c && c.l27) || { n: 0, p: 0, t: 0, mv: 0 }; };
+function l27Sent(t) {
+  let m;
+  if ((m = t.match(/^~ deals damage equal to the (?:sacrificed creature's|exiled card's) power to (any target|target creature)$/))) return [{ k: 'l27Dmg', by: 'p', f: m[1] }];
+  if ((m = t.match(/^~ deals damage to any target equal to three times the number of creatures tapped this way$/))) return [{ k: 'l27Dmg', by: 'n', mul: 3, f: 'any target' }];
+  if (t === "target creature gets -x/-x until end of turn, where x is the revealed card's mana value") return [{ k: 'l27Shrink' }];
+  if (t === "~ deals x damage to each creature your opponents control, where x is the revealed card's mana value") return [{ k: 'l27Radius' }];
+  if (t === "you gain life equal to the revealed card's mana value") return [{ k: 'l27Gain' }];
+  if ((m = t.match(/^~ deals x damage to target creature$/))) return null;
+  if (t === "all creatures get -x/-x until end of turn, where x is the sacrificed creature's power") return [{ k: 'l27Ichor' }];
+  if (t === 'create two x/x red elemental creature tokens') return [{ k: 'l27Elem' }];
+  return null;
+}
+{ const _pe27 = parseEffects; parseEffects = function (s) { const r = typeof s === 'string' ? l27Sent(s.replace(/\.$/, '').trim()) : null; return r || _pe27.apply(this, arguments); }; }
+const l27DmgOp = (op, ctx) => ({ k: 'dmg', n: l27Paid(ctx)[op.by] * (op.mul || 1), f: op.f });
+EOE_TGT.l27Dmg = { valid: (op, ctx, x) => validTarget({ k: 'dmg', n: 1, f: op.f }, ctx, x), target: (op, ctx) => aiTarget(l27DmgOp(op, ctx), ctx) };
+EOE_TGT.l27Shrink = { valid: (op, ctx, x) => validTarget({ k: 'destroy', f: 'creature' }, ctx, x), target: (op, ctx) => { const n = l27Paid(ctx).mv; return bestBy(permsAll().filter(c => isCreature(c) && c.ctl !== ctx.seat && !hasKw(c, 'hexproof') && !hasKw(c, 'shroud')), c => value(c) + (toughLeft(c) <= n ? 10 : 0)) || null; } };
+Object.assign(XOPS, {
+  l27Dmg(op, ctx, t) { if (t) applyOp(l27DmgOp(op, ctx), ctx, t); },
+  l27Shrink(op, ctx, t) { if (!t) return; const n = l27Paid(ctx).mv; t.tp -= n; t.tt -= n; log(`${cn(t)} obtiene -${n}/-${n} hasta el final del turno.`); },
+  l27Radius(op, ctx) { const n = l27Paid(ctx).mv; for (const c of permsAll()) if (isCreature(c) && c.ctl !== ctx.seat) dealDamage(c, n, ctx.src); log(`${n} de daño a cada criatura de los oponentes.`, 'bad'); },
+  l27Ichor(op, ctx) { const n = l27Paid(ctx).p; if (n) toxicApply(n); },
+  l27Gain(op, ctx) { applyOp({ k: 'gain', n: l27Paid(ctx).mv }, ctx, null); },
+  l27Elem(op, ctx) { const n = ctx.amount || l27Paid(ctx).n; for (let i = 0; i < 2; i++) makeToken(ctx.seat, { name: 'Elemental', p: n, t: n, colors: ['R'], type: 'Token Creature — Elemental' }); log(`${pn(ctx.seat)} crea dos Elementales ${n}/${n}.`); }
+});
+Object.assign(XTEXT, { l27Dmg: op => `Daño igual a ${op.by === 'n' ? 'tres veces las criaturas giradas' : 'la fuerza de lo que pagaste'} a ${op.f === 'target creature' ? 'una criatura' : 'cualquier objetivo'}`, l27Shrink: () => 'Una criatura obtiene -X/-X', l27Radius: () => 'X de daño a cada criatura de los oponentes', l27Ichor: () => 'Todas las criaturas obtienen -X/-X (fuerza de la sacrificada)', l27Gain: () => 'Ganar vidas igual al valor de maná enseñado', l27Elem: () => 'Crear dos Elementales X/X' });
+
+/* ---------- part 2: creatures that must attack (people too, CR 508.1d); Arcane Heist's exile; Howlsquad Heavy ---------- */
+function l27Must(s) {
+  return permsOf(s).filter(c => isCreature(c) && !c.tapped && (!c.sick || hasKw(c, 'haste')) && !hasKw(c, 'defender') && !(c.mods && c.mods.cantAtk) && ((c.goad && alive(c.goad.by)) || AB(c).mustAttack || c.l27MustT === G.turnsTaken || G.forceAttack === G.turnsTaken) && (typeof l27CanAtk !== 'function' || l27CanAtk(c)));
+}
+const l27To = c => { const os = oppsOf(c.ctl).filter(alive); return c.goad && alive(c.goad.by) ? os.find(o => o !== c.goad.by) ?? c.goad.by : os[0]; };
+// the turn can't be passed without attacking with them
+{ const _pt27 = passTurn; passTurn = function () {
+  try {
+    if (G && !G.over && UI.passRes && G.active === ME && G.phase === 'main' && !G.p[ME].attacked && !UI.busy && !(G.l27Warn === G.turnsTaken + ':' + ME)) {
+      const l = l27Must(ME); if (l.length) { G.l27Warn = G.turnsTaken + ':' + ME; if (!UI.attack) UI.attack = { to: l27To(l[0]), map: {} }; for (const c of l) if (UI.attack.map[c.id] == null) UI.attack.map[c.id] = l27To(c); toast(`${l.map(c => D(c).name).join(', ')} tiene${l.length > 1 ? 'n' : ''} que atacar: confirma el ataque (si algo se lo impide, pulsa otra vez «Pasar turno»).`, true); render(); return; }
+    }
+  } catch (e) { console.error(e); }
+  return _pt27.apply(this, arguments);
+}; }
+{ const _dc27 = doCombat; doCombat = async function (s, atks) { try { if (G && !isBotSeat(s) && Array.isArray(atks) && atks.length) for (const c of l27Must(s)) if (!atks.some(a => a.id === c.id) && G.combatN == null) { atks = atks.concat([{ id: c.id, to: l27To(c) }]); asSeat(s, () => toast(`${D(c).name} tiene que atacar.`)); } } catch (e) { console.error(e); } return __R(ME, G, await _dc27.call(this, s, atks)); }; }
+// Howlsquad Heavy
+{ const _pe27b = parseEffects; parseEffects = function (s) {
+  if (typeof s === 'string') { const m = s.replace(/\.$/, '').match(/^(create an? .+ token)\. that token attacks this combat if able$/); if (m) { const r = _pe27b.call(this, m[1]); if (r.length) return [...r, { k: 'l27Must' }]; } }
+  return _pe27b.apply(this, arguments);
+}; }
+XOPS.l27Must = function (op, ctx) { const c = bestBy(permsOf(ctx.seat).filter(x => x.token && isCreature(x) && x.sick !== false), x => x.id); if (c) { c.l27MustT = G.turnsTaken; } };
+XTEXT.l27Must = () => 'Esa ficha ataca este combate si puede';
+// Arcane Heist: exiled instead of going to the graveyard
+{ const _pe27c = parseEffects; parseEffects = function (s) { const r = _pe27c.apply(this, arguments); if (typeof s === 'string' && r.length && /if that spell would be put into (?:their|a) graveyard, exile it instead/.test(s)) for (const o of r) if (o.k === 'plunder') o.l27Ex = true; return r; }; }
+{ const _po = XOPS.plunder; XOPS.plunder = function (op, ctx) { if (op.l27Ex) G.l27Ex = { s: ctx.seat, t: G.turnsTaken }; return _po.apply(this, arguments); }; }
+{ const _pp = XPROMPT.plunder; XPROMPT.plunder = async function (op, pr) { const was = G.l27Ex; if (op.l27Ex) G.l27Ex = { s: pr.ctx.seat, t: G.turnsTaken }; try { return __R(ME, G, await _pp.apply(this, arguments)); } finally { G.l27Ex = was || null; } }; }
+{ const _cs27b = castSpell; castSpell = async function (s, c, opts) { if (G && G.l27Ex && c && c.zone === 'gy' && c.owner !== s && G.l27Ex.s === s && G.l27Ex.t === G.turnsTaken) { c.l27Ex = true; G.l27Ex = null; } try { return __R(ME, G, await _cs27b.apply(this, arguments)); } finally { if (c && c.zone !== 'stack') c.l27Ex = false; } }; }
+{ const _pz27 = putZone; putZone = function (c, zone, pos) { if (c && c.l27Ex && zone === 'gy') { c.l27Ex = false; zone = 'exile'; } return _pz27.call(this, c, zone, pos); }; }
+
+/* =====================================================================
+   Tanda 27, part 3: people can respond to abilities (CR 117) with any instant, flash or ability of theirs.
+   So that the game doesn't stop all the time, a person is only asked when the ability targets them, something they control or a card
+   of their graveyard, or when somebody activates an ability on a creature of their own (preference «respAb», on by default).
+   ===================================================================== */
+const l27Tg = q => q.t ? (q.t.pl != null ? { pl: q.t.pl } : { card: q.t.card || q.t }) : null;
+function l27Affects(o, ab) {
+  return ab.tg.some(q => { const t = l27Tg(q); if (!t) return false; if (t.pl != null) return t.pl === o; const c = t.card; if (!c) return false;
+    if (c.zone === 'bf') return c.ctl === o || ('sacP' in ab.ctx && c.ctl === ab.seat && isCreature(c) && (!ab.ctx.src || c.id !== ab.ctx.src.id)); return c.zone === 'gy' && c.owner === o; });
+}
+const l27Ask = o => isHuman(o) && alive(o) && pref(o, 'respAb') !== false && asSeat(o, () => !!SET.pauseCounter && !skipping()) && NET.canAsk(o) && !abolished(o);
+const l27Opts = o => asSeat(o, () => userResponseOpts(o, null));
+const l27Wants = (s, ab) => (G.respDepth || 0) <= 1 && humanSeats().some(o => o !== s && l27Ask(o) && l27Affects(o, ab) && l27Opts(o).length);
+{ const _rs27 = l23Resps; l23Resps = function (o, ab) { const r = _rs27.apply(this, arguments); try { if (ab && G && isHuman(o) && l27Ask(o) && l27Affects(o, ab)) for (const c of l27Opts(o)) if (!r.includes(c)) r.push(c); } catch (e) { console.error(e); } return r; }; }
+const l27IsAb = (ops, ctx) => !L23_FLUSH && !L23_PROBE && l23IsAb(ops, ctx);
+// bots: the ability waits (in order) when somebody may want to respond
+{ const _ro27 = runOpsAI; runOpsAI = function (ops, ctx, pre) {
+  try {
+    if (G && ops && ops.length && !pre && l27IsAb(ops, ctx) && humanSeats().some(o => o !== ctx.seat && l27Ask(o))) {
+      const tg = ops.map(o0 => { const op = eoeX(o0, ctx); return { op, t: op && op.k !== 'mode' && needsTarget(op) ? aiTarget(op, ctx) : null }; });
+      const ab = { g: G, seat: ctx.seat, ops, ctx, tg, human: false };
+      if (tg.some(q => q.t) && l27Wants(ctx.seat, ab)) { l27Mark(ab); L23_ABS.push(ab); l27Soon(); return; }
+    }
+  } catch (e) { console.error(e); }
+  return _ro27.apply(this, arguments);
+}; }
+// people: an ability with targets, when another person could respond
+{ const _uo27b = userOps; userOps = function (ops, ctx, src) {
+  try {
+    if (G && ops && ops.length && ctx && ctx.seat != null && isHuman(ctx.seat) && l27IsAb(ops, ctx) && ops.some(o => { const q = eoeX(o, ctx); return q && q.k !== 'mode' && needsTarget(q); }) && humanSeats().some(o => o !== ctx.seat && l27Ask(o) && l27Opts(o).length)) {
+      asSeat(ctx.seat, () => { if (!SET.assist) return; UI.prompts.push({ id: Date.now() + Math.random(), title: src ? D(src).name : 'Efecto', def: src ? src.n : null, ops, ctx, l23Ab: true }); render(); }); return;
+    }
+  } catch (e) { console.error(e); }
+  return _uo27b.apply(this, arguments);
+}; }
+const l27Mark = ab => { for (const q of ab.tg) { const t = l27Tg(q); q.z = t && t.card ? t.card.zone : null; } };
+// after the responses, a target that has left isn't a target any more
+function l27Still(ab) {
+  const ops = [], pre = []; let lost = 0, kept = 0;
+  ab.ops.forEach((op, i) => { const q = ab.tg[i]; const t = q && l27Tg(q); if (t && (t.pl != null ? !alive(t.pl) : q.z === 'bf' && t.card.zone !== 'bf')) { lost++; return; } if (t) kept++; ops.push(op); pre.push(q ? q.t : null); });
+  if (lost) log(`${ab.ctx.src ? cn(ab.ctx.src) : 'La habilidad'}: su objetivo ya no es válido.`);
+  return lost && !kept ? null : { ops, pre };
+}
+l23Flush = async function () {
+  if (L23_FLUSH || !L23_ABS.length || !G) return; L23_FLUSH = true;
+  try {
+    let guard = 0;
+    while (L23_ABS.length && guard++ < 60) {
+      const ab = L23_ABS.shift(); if (ab.g !== G || G.over || !alive(ab.seat)) continue;
+      __R(ME, G, await l23Window(ab)); if (ab.countered) continue;
+      const k = l27Still(ab); if (k) runOpsAI(k.ops, ab.ctx, k.pre); sba(); render();
+    }
+  } finally { L23_FLUSH = false; }
+};
+// nobody is doing anything (a person thinking in their turn): don't wait for the next step
+function l27Soon() {
+  if (l27Soon.on) return; l27Soon.on = true;
+  setTimeout(() => { l27Soon.on = false; try { if (!G || G.over || !L23_ABS.length || L23_FLUSH) return; if (isBotSeat(G.active) || !UIS[G.active].passRes || G.stack != null || humanSeats().some(h => UIS[h].busy || UIS[h].modalKind || UIS[h].targeting || UIS[h].reveal)) { if (!isBotSeat(G.active) && UIS[G.active].passRes) l27Later(); return; } asSeat(0, () => l23Flush()).catch(e => { if (e !== ABORT) console.error(e); }); } catch (e) { console.error(e); } }, 0);
+}
+function l27Later() { const g = G; setTimeout(() => { if (g === G && L23_ABS.length) l27Soon(); }, 400); }
+{ const _pt27b = passTurn; passTurn = function () { if (G && !G.over && UI.passRes && (L23_ABS.length || L23_FLUSH) && G.active === ME) { toast('Espera: hay una habilidad pendiente de resolver.'); l27Soon(); return; } return _pt27b.apply(this, arguments); }; }
+{ const _ub27 = userBlocks; userBlocks = async function () { if (L23_ABS.length && !L23_FLUSH) __R(ME, G, await l23Flush()); return __R(ME, G, await _ub27.apply(this, arguments)); }; }
+// the window shows what the ability targets
+{ const _ar27 = askResponse; askResponse = async function (title, shown, opts, hint, fits, topHTML) {
+  try {
+    const ab = L23_CUR; if (!topHTML && ab && /^Habilidad de/.test(title || '') && ab.tg) {
+      const tg = ab.tg.map(l27Tg); const cards = [...new Set(tg.filter(t => t && t.card).map(t => t.card))].slice(0, 5); const one = x => `<div style="width:var(--cw)">${cardHTML(x, { flat: true, big: true })}</div>`;
+      const lines = ab.tg.map((q, i) => tg[i] ? `${esc(l26Plain(opText(q.op)))} → <b>${l26Who(tg[i])}</b>` : '').filter(Boolean);
+      if (lines.length) { topHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;--cw:${cards.length > 2 ? 100 : 150}px">${(shown || []).map(one).join('')}${cards.length ? `<span style="font-size:30px;color:#e0b45c">➜</span>${cards.map(one).join('')}` : ''}</div><div class="l26" style="margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-left:4px solid #e0b45c;border-radius:8px;background:#0d1118a0"><ul style="margin:0;padding-left:18px">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`; hint = 'Puedes responder antes de que se resuelva.'; }
+    }
+  } catch (e) { console.error(e); }
+  return __R(ME, G, await _ar27.call(this, title, shown, opts, hint, fits, topHTML));
+}; }
+// «con estímulo» only for real kickers
+{ const _li27 = l26Info; l26Info = function (c) { const r = _li27.apply(this, arguments); try { const a = c && abOf(D(c)); if (a && a.x26Add && !a.kicker) r.extra = r.extra.map(x => x === 'con estímulo' ? (a.x26Add.optional ? 'coste adicional pagado' : '') : x).filter(Boolean); } catch (e) { console.error(e); } return r; }; }
+
+/* =====================================================================
+   Tanda 27, part 4: a person who dies in the middle of something (their own turn, a window that was open) doesn't stop the game.
+   ===================================================================== */
+const l27IsDead = () => !!(G && !G.over && G.p[ME] && G.p[ME].dead && isHuman(ME));
+{ const _mp27 = modalPromise; modalPromise = function () { return l27IsDead() ? Promise.resolve(null) : _mp27.apply(this, arguments); }; }
+{ const _pt27c = pickTarget; pickTarget = function () { return l27IsDead() ? Promise.resolve(null) : _pt27c.apply(this, arguments); }; }
+{ const _pf27 = pickFromList; pickFromList = async function (cards) { if (l27IsDead()) return cards && cards.length ? cards[0] : null; return __R(ME, G, await _pf27.apply(this, arguments)); }; }
+function l27Bury(s) { // what that person had pending
+  const g = G; asSeat(s, () => {
+    if (!G || G !== g || G.over || !G.p[s].dead) return; UI.prompts.length = 0; UI.attack = null;
+    if (UI.targeting) endTargeting(null);
+    if (UI.modalKind && UI.modalRes && UI.modalKind !== 'over') { closeModal(null); }
+    if (UI.reveal && UI.reveal.res && !UI.reveal.played) closeReveal();
+    if (G.active === s && UI.passRes && !UI.busy && !UI.resolving) { if (G.stack != null && !(G.cards[G.stack] && G.cards[G.stack].zone === 'stack')) G.stack = null; const r = UI.passRes; UI.passRes = null; r(); return; }
+    if ((UI.passRes && G.active === s) || UI.modalRes || UI.targeting) setTimeout(() => l27Bury(s), 500);
+  });
+}
+{ const _sba27 = sba; sba = function () { const r = _sba27.apply(this, arguments); try { if (G && !G.over) for (const s of humanSeats0()) if (G.p[s].dead && G.p[s].l27Dead !== G.gid) { G.p[s].l27Dead = G.gid; setTimeout(() => l27Bury(s), 300); } } catch (e) { console.error(e); } return r; }; }
+function humanSeats0() { return [0, 1, 2, 3].filter(s => G.p[s] && isHuman(s)); }
+{ const _cs27c = castSpell; castSpell = async function (s, c) { try { return __R(ME, G, await _cs27c.apply(this, arguments)); } finally { if (G && c && G.stack === c.id && c.zone !== 'stack') G.stack = null; } }; }
+
+/* =====================================================================
+   Tanda 27, part 5: easy sentences of the 2009–2012 sets (static bonuses, «it» in triggers, whole-table effects, counterspells…).
+   ===================================================================== */
+const l27F = (fn, tx, x) => [Object.assign({ k: 'l27F', fn, tx }, x || {})];
+const L27_LAND = { swamps: 'swamp', mountains: 'mountain', forests: 'forest', islands: 'island', plains: 'plains', swamp: 'swamp', mountain: 'mountain', forest: 'forest', island: 'island' };
+const l27KW = t => { const k = t.split(/,? and |, /).map(x => x.trim()); return k.every(x => KW_LIST.includes(x)) ? k : null; };
+const L27_BLANK = new Set(['l27F']);
+function l27Sent2(t, PE) {
+  let m, k;
+  if ((m = t.match(/^~ gets \+(\d+)\/\+(\d+) until end of turn$/))) return null;
+  if ((m = t.match(/^~ gets \+(\d+)\/\+(\d+) until end of turn for each ([a-z]+) you control$/))) return l27F('selfPer', `+${m[1]}/+${m[2]} por cada ${m[3]}`, { p: +m[1], t: +m[2], f: m[3] });
+  if ((m = t.match(/^each player loses (\d+) life$/))) return l27F('eachLose', `Cada jugador pierde ${m[1]} vidas`, { n: +m[1] });
+  if ((m = t.match(/^destroy all (artifacts|enchantments|tapped creatures|other creatures)$/))) return l27F('wipe', 'Destruir ' + { artifacts: 'todos los artefactos', enchantments: 'todos los encantamientos', 'tapped creatures': 'todas las criaturas giradas', 'other creatures': 'todas las demás criaturas' }[m[1]], { f: m[1] });
+  if ((m = t.match(/^destroy each creature with mana value (\d+) or less$/))) return l27F('wipe', `Destruir cada criatura de valor de maná ${m[1]} o menos`, { f: 'mv', n: +m[1] });
+  if (t === 'each player sacrifices all permanents they control that are one or more colors') return l27F('dust', 'Cada jugador sacrifica sus permanentes con color');
+  if ((m = t.match(/^(.+)\. (?:it|they) can't be regenerated$/))) { const r = PE(m[1]); return r.length ? r : null; }
+  if ((m = t.match(/^you may ((?:destroy|tap|untap|exile) target .+)$/))) { const r = PE(m[1]); return r.length ? r : null; }
+  if ((m = t.match(/^you may have (?:it|~) deal (\d+) damage to (any target|target player or planeswalker|target creature)$/))) return [{ k: 'dmg', n: +m[1], f: m[2] }];
+  if ((m = t.match(/^~ deals (x|\d+) damage to each (nonartifact creature|creature with flying|attacking creature|player)$/))) return l27F('dmgEach', `${m[1].toUpperCase()} de daño a cada ${{ 'nonartifact creature': 'criatura que no sea artefacto', 'creature with flying': 'criatura con volar', 'attacking creature': 'criatura atacante', player: 'jugador' }[m[2]]}`, { n: m[1] === 'x' ? 'x' : +m[1], f: m[2] });
+  if (t === 'put a -1/-1 counter on each attacking creature') return l27F('ctrEach', 'Contador -1/-1 en cada atacante', { atk: true, n: 1 });
+  if (t === 'put x -1/-1 counters on each creature') return l27F('ctrEach', 'X contadores -1/-1 en cada criatura', { n: 'x' });
+  if ((m = t.match(/^attacking creatures get ([+-]\d+)\/([+-]\d+)(?: and gain ([a-z, ]+))? until end of turn$/)) && (!m[3] || l27KW(m[3]))) return l27F('atkPump', `Las atacantes obtienen ${m[1]}/${m[2]}`, { p: +m[1], t: +m[2], kws: m[3] ? l27KW(m[3]) : [] });
+  if ((m = t.match(/^attacking creatures gain ([a-z, ]+) until end of turn$/)) && (k = l27KW(m[1]))) return l27F('atkPump', 'Las atacantes ganan ' + k.map(x => KW_ES[x] || x).join(' y '), { p: 0, t: 0, kws: k });
+  if ((m = t.match(/^you may have ([a-z]+) creatures you control gain ([a-z ]+) until end of turn$/)) && (k = l27KW(m[2]))) return l27F('typeKw', `Tus ${m[1]} ganan ${k.map(x => KW_ES[x] || x).join(' y ')}`, { f: m[1], kws: k });
+  if ((m = t.match(/^~ deals damage to (any target|target player or planeswalker) equal to the number of (swamps|mountains|forests|islands|plains) you control(\. you gain life equal to the damage dealt this way)?$/))) return [{ k: 'l27DmgN', f: m[1], land: L27_LAND[m[2]], gain: !!m[3] }];
+  if (t === '~ deals damage to target player or planeswalker equal to the number of artifact cards in your graveyard') return [{ k: 'l27DmgN', f: 'target player or planeswalker', gyArt: true }];
+  if (t === '~ deals x damage to any target and you gain x life') return [{ k: 'l27DmgN', f: 'any target', x: true, gain: true }];
+  if (t === 'target creature gets +x/+x until end of turn') return [{ k: 'l27PumpX' }];
+  if (t === 'create x x/x green ooze creature tokens') return l27F('tokX', 'Crear X Cienos X/X', { name: 'Ooze', colors: ['G'], pt: 'x' });
+  if ((m = t.match(/^create x 2\/2 white cat creature tokens(?:\. shuffle ~ into its owner's library)?$/))) return l27F('tokX', 'Crear X Felinos 2/2', { name: 'Cat', colors: ['W'], pt: 2 });
+  if (t === 'you gain life equal to the number of creatures on the battlefield plus the number of artifacts on the battlefield') return l27F('warReport', 'Ganar vidas por criaturas y artefactos en el campo');
+  if ((m = t.match(/^tap all creatures target player controls(\. those creatures don't untap during that player's next untap step)?$/))) return [{ k: 'l27Sleep', fz: !!m[1] }];
+  if ((m = t.match(/^tap up to two target creatures\. those creatures don't untap during their controller's next untap step$/))) return [{ k: 'l27Frost', n: 2 }];
+  if (t === 'exile two target artifacts') return [{ k: 'l27Core', n: 2 }];
+  if ((m = t.match(/^reveal the top (three|four|five) cards of your library\. put all (creature|land) cards revealed this way into your hand and the rest into your graveyard$/))) return l27F('mulch', `Revelar ${cdNum(m[1])}: ${m[2] === 'land' ? 'las tierras' : 'las criaturas'} a la mano y el resto al cementerio`, { n: cdNum(m[1]), f: m[2] });
+  if (t === 'untap each other creature you control') return l27F('untapOther', 'Enderezar tus demás criaturas');
+  if (t === 'put two level counters on each creature you control with level up') return l27F('teacher', 'Dos contadores de nivel en cada criatura tuya con subir de nivel');
+  if (t === "return a permanent you control to its owner's hand") return [{ k: 'l27Ret', n: 1, f: 'permanent' }];
+  if (t === "return two lands you control to their owner's hand") return [{ k: 'l27Ret', n: 2, f: 'land' }];
+  if ((m = t.match(/^you may sacrifice (?:it|~)\. if you do, (.+)$/))) { if (m[1] === '~ deals 3 damage to that player') return [{ k: 'l27May', ops: l27F('dmgThat', '3 de daño a ese jugador', { n: 3 }) }]; const r = PE(m[1]); return r.length ? [{ k: 'l27May', ops: r }] : null; }
+  if (t === 'it deals damage equal to its power to any target') return [{ k: 'l27Surge' }];
+  if (t === 'return two cards at random from your graveyard to your hand') return l27F('rndRet', 'Dos cartas al azar de tu cementerio a la mano', { n: 2 });
+  if ((m = t.match(/^return an? ([a-z]+) card at random from your graveyard to your hand$/))) return l27F('rndRet', 'Una carta al azar de tu cementerio a la mano', { n: 1, f: m[1] });
+  if (t === "each player's life total becomes the lowest life total among all players") return l27F('repay', 'Todos quedan con la vida más baja');
+  if (t === 'target creature deals damage to itself equal to its power') return [{ k: 'l27Self' }];
+  if (t === 'create two 1/1 white human creature tokens. fateful hour — if you have 5 or less life, create five of those tokens instead') return l27F('townsfolk', 'Crear dos Humanos 1/1 (cinco si tienes 5 vidas o menos)');
+  if (t === 'return all zombie creature cards from your graveyard to the battlefield tapped, then destroy all humans') return l27F('apocalypse', 'Tus Zombis vuelven girados; destruir todos los Humanos');
+  if ((m = t.match(/^counter target (instant|artifact|red or green) spell$/))) return [{ k: 'counter', f: '', l27: m[1] }];
+  if (t === "counter target spell if you control more creatures than that spell's controller") return [{ k: 'counter', f: '', l27: 'will' }];
+  if (t === 'counter target spell if its controller is poisoned') return [{ k: 'counter', f: '', l27: 'poison' }];
+  if (t === 'look at the top card of target player\'s library') return [{ k: 'l27Look' }];
+  if (t === 'remove all counters from target permanent') return [{ k: 'l27Hex' }];
+  if (t === 'destroy target creature. if that creature was a human, you gain life equal to its toughness') return [{ k: 'l27Caress' }];
+  return null;
+}
+{ const _pe27d = parseEffects; parseEffects = function (s) { const r = typeof s === 'string' ? l27Sent2(s.replace(/\.$/, '').trim(), x => _pe27d.call(this, x)) : null; return r || _pe27d.apply(this, arguments); }; }
+const l27Is = (x, f) => isType(x, f) || creTypes(D(x)).some(z => z.toLowerCase() === f) || (abOf(D(x)).changeling && isCreature(x));
+const l27Atk = () => permsAll().filter(c => isCreature(c) && c.atk != null);
+const L27_FN = {
+  selfPer(op, ctx) { const c = ctx.src && G.cards[ctx.src.id]; if (!c || c.zone !== 'bf') return; const n = permsOf(ctx.seat).filter(x => l27Is(x, op.f.replace(/s$/, '')) || l27Is(x, op.f)).length; c.tp += op.p * n; c.tt += op.t * n; log(`${cn(c)} obtiene +${op.p * n}/+${op.t * n} hasta el final del turno.`); },
+  eachLose(op) { for (const s of aliveSeats()) loseLife(s, op.n); log(`Cada jugador pierde ${op.n} vidas.`, 'bad'); },
+  wipe(op, ctx) { const l = permsAll().filter(c => op.f === 'artifacts' ? isType(c, 'artifact') : op.f === 'enchantments' ? isType(c, 'enchantment') : op.f === 'tapped creatures' ? isCreature(c) && c.tapped : op.f === 'mv' ? isCreature(c) && (D(c).cmc || 0) <= op.n : isCreature(c) && (!ctx.src || c.id !== ctx.src.id)); for (const c of l) destroy(c); log(l.length ? `Se destruyen: ${l.map(cn).join(', ')}.` : 'No hay nada que destruir.', 'bad'); },
+  dust() { const l = permsAll().filter(c => (D(c).colors || []).length > 0); for (const c of l) sacrifice(c); log(`Se sacrifican ${l.length} permanentes con color.`, 'bad'); },
+  dmgEach(op, ctx) { const n = op.n === 'x' ? ctx.amount || 0 : op.n; if (op.f === 'player') { for (const s of aliveSeats()) applyOp({ k: 'dmg', n, f: 'any target' }, ctx, { pl: s }); return; } const l = permsAll().filter(c => isCreature(c) && (op.f === 'nonartifact creature' ? !isType(c, 'artifact') : op.f === 'creature with flying' ? hasKw(c, 'flying') : c.atk != null)); for (const c of l) dealDamage(c, n, ctx.src); log(`${n} de daño a ${l.length} criatura${l.length === 1 ? '' : 's'}.`, 'bad'); },
+  ctrEach(op, ctx) { const n = op.n === 'x' ? ctx.amount || 0 : op.n; if (!n) return; const l = op.atk ? l27Atk() : permsAll().filter(isCreature); for (const c of l) addCounters(c, n, 'm1', true); log(`${l.length} criaturas reciben ${n} contador${n === 1 ? '' : 'es'} -1/-1.`, 'bad'); },
+  atkPump(op) { const l = l27Atk(); for (const c of l) { c.tp += op.p; c.tt += op.t; c.tkw.push(...op.kws); } log(`Las criaturas atacantes ${op.p || op.t ? `obtienen ${op.p >= 0 ? '+' : ''}${op.p}/${op.t >= 0 ? '+' : ''}${op.t}` : ''}${op.kws.length ? ` ganan ${op.kws.map(x => KW_ES[x] || x).join(' y ')}` : ''}.`); },
+  typeKw(op, ctx) { const l = permsOf(ctx.seat).filter(c => isCreature(c) && l27Is(c, op.f)); for (const c of l) c.tkw.push(...op.kws); if (l.length) log(`${l.map(cn).join(', ')} gana${l.length > 1 ? 'n' : ''} ${op.kws.map(x => KW_ES[x] || x).join(' y ')} hasta el final del turno.`); },
+  tokX(op, ctx) { const X = ctx.amount || 0; const pt = op.pt === 'x' ? X : op.pt; for (let i = 0; i < X; i++) makeToken(ctx.seat, { name: op.name, p: pt, t: pt, colors: op.colors, type: 'Token Creature — ' + op.name }); log(`${pn(ctx.seat)} crea ${X} ficha${X === 1 ? '' : 's'} ${pt}/${pt}.`); },
+  warReport(op, ctx) { const n = permsAll().filter(isCreature).length + permsAll().filter(c => isType(c, 'artifact')).length; applyOp({ k: 'gain', n }, ctx, null); },
+  mulch(op, ctx) { const s = ctx.seat; const top = G.p[s].lib.slice(0, op.n).map(id => G.cards[id]); const got = top.filter(c => isType(c, op.f)); for (const c of top) moveCard(c, got.includes(c) ? 'hand' : 'gy'); log(`${pn(s)} revela ${top.map(cn).join(', ')}; a la mano: ${got.map(cn).join(', ') || 'nada'}.`); },
+  untapOther(op, ctx) { const l = permsOf(ctx.seat).filter(c => isCreature(c) && c.tapped && (!ctx.src || c.id !== ctx.src.id)); for (const c of l) c.tapped = false; if (l.length) log(`${pn(ctx.seat)} endereza ${l.map(cn).join(', ')}.`); },
+  teacher(op, ctx) { const l = permsOf(ctx.seat).filter(c => isCreature(c) && /\blevel up\b/i.test(D(c).oracle_text || '')); for (const c of l) addCounters(c, 2, 'level', true); if (l.length) log(`${l.map(cn).join(', ')}: dos contadores de nivel.`); recomputeMods(); },
+  dmgThat(op, ctx) { if (ctx.that != null) applyOp({ k: 'dmg', n: op.n, f: 'any target' }, ctx, { pl: ctx.that }); },
+  rndRet(op, ctx) { const s = ctx.seat; for (let i = 0; i < op.n; i++) { const l = G.p[s].gy.map(id => G.cards[id]).filter(c => c && (!ctx.src || c.id !== ctx.src.id) && (!op.f || isType(c, op.f) || creTypes(D(c)).some(z => z.toLowerCase() === op.f))); if (!l.length) break; const c = l[rnd(l.length)]; moveCard(c, 'hand'); log(`${pn(s)} recupera ${cn(c)} al azar.`); } },
+  repay() { const mn = Math.min(...aliveSeats().map(s => G.p[s].life)); for (const s of aliveSeats()) if (G.p[s].life > mn) loseLife(s, G.p[s].life - mn); log(`Todos quedan con ${mn} vidas.`, 'bad'); },
+  townsfolk(op, ctx) { const n = G.p[ctx.seat].life <= 5 ? 5 : 2; for (let i = 0; i < n; i++) makeToken(ctx.seat, { name: 'Human', p: 1, t: 1, colors: ['W'], type: 'Token Creature — Human' }); log(`${pn(ctx.seat)} crea ${n} Humanos 1/1.`); },
+  apocalypse(op, ctx) { const s = ctx.seat; for (const c of G.p[s].gy.map(id => G.cards[id]).filter(c => c && isCreatureCard(c) && creTypes(D(c)).includes('Zombie'))) moveCard(c, 'bf', { ctl: s, tapped: true }); const h = permsAll().filter(c => l27Is(c, 'human')); for (const c of h) destroy(c); log(`${pn(s)} levanta a sus Zombis y se destruyen ${h.length} Humanos.`, 'bad'); }
+};
+XOPS.l27F = (op, ctx) => { const f = L27_FN[op.fn]; if (f) f(op, ctx); }; XTEXT.l27F = op => op.tx;
+const l27N = (op, ctx) => op.x ? ctx.amount || 0 : op.gyArt ? G.p[ctx.seat].gy.filter(id => isType(G.cards[id], 'artifact')).length : permsOf(ctx.seat).filter(c => isLand(c) && new RegExp('\\b' + op.land + '\\b', 'i').test(D(c).type_line || '')).length;
+const l27Foe = (ctx, f) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && (!f || f(c)) && !hasKw(c, 'hexproof') && !hasKw(c, 'shroud')), c => value(c)) || null;
+const l27Hexp = (c, s) => hasKw(c, 'shroud') || (c.ctl !== s && hasKw(c, 'hexproof'));
+EOE_TGT.l27DmgN = { valid: (op, ctx, x) => validTarget({ k: 'dmg', n: 1, f: op.f }, ctx, x), target: (op, ctx) => aiTarget({ k: 'dmg', n: l27N(op, ctx), f: op.f }, ctx) };
+EOE_TGT.l27PumpX = { valid: (op, ctx, x) => !!(x && x.card && x.card.zone === 'bf' && isCreature(x.card) && !l27Hexp(x.card, ctx.seat)), target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(isCreature), c => (c.atk != null ? 20 : 0) + P(c)) || null };
+EOE_TGT.l27Sleep = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), q => permsOf(q).filter(c => isCreature(c) && !c.tapped).length); return o == null ? null : { pl: o }; } };
+EOE_TGT.l27Surge = { valid: (op, ctx, x) => validTarget({ k: 'dmg', n: 1, f: 'any target' }, ctx, x), target: (op, ctx) => aiTarget({ k: 'dmg', n: ctx.entered ? Math.max(0, P(ctx.entered)) : 0, f: 'any target' }, ctx) };
+EOE_TGT.l27Self = { valid: (op, ctx, x) => validTarget({ k: 'destroy', f: 'creature' }, ctx, x), target: (op, ctx) => l27Foe(ctx, c => isCreature(c) && P(c) >= toughLeft(c)) };
+EOE_TGT.l27Caress = { valid: (op, ctx, x) => validTarget({ k: 'destroy', f: 'creature' }, ctx, x), target: (op, ctx) => l27Foe(ctx, isCreature) };
+EOE_TGT.l27Hex = { valid: (op, ctx, x) => !!(x && x.card && x.card.zone === 'bf' && !l27Hexp(x.card, ctx.seat)), target: (op, ctx) => l27Foe(ctx, c => (c.cnt.p1 || 0) + (c.cnt.loy || 0) >= 2) };
+EOE_TGT.l27Look = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl)), target: (op, ctx) => { const o = oppsOf(ctx.seat).filter(alive)[0]; return o == null ? null : { pl: o }; } };
+EOE_TGT.l27Art = { valid: (op, ctx, x) => !!(x && x.card && x.card.zone === 'bf' && (op.f !== 'art' || isType(x.card, 'artifact')) && (op.f !== 'cre' || isCreature(x.card)) && !(op.excl && op.excl.has(x.card.id)) && !l27Hexp(x.card, ctx.seat)), target: () => null };
+Object.assign(XOPS, {
+  l27DmgN(op, ctx, t) { const n = l27N(op, ctx); if (t && n > 0) { applyOp({ k: 'dmg', n, f: op.f }, ctx, t); if (op.gain) applyOp({ k: 'gain', n }, ctx, null); } },
+  l27PumpX(op, ctx, t) { const n = ctx.amount || 0; if (t && t.zone === 'bf') { t.tp += n; t.tt += n; log(`${cn(t)} obtiene +${n}/+${n} hasta el final del turno.`); } },
+  l27Sleep(op, ctx, t) { if (!t || t.pl == null) return; const l = permsOf(t.pl).filter(isCreature); for (const c of l) { if (!c.tapped) tapPerm(c); if (op.fz) c.frozen = true; } log(`Se giran las criaturas de ${pn(t.pl)}${op.fz ? ' y no se enderezan en su próximo paso' : ''}.`, 'bad'); },
+  l27Frost(op, ctx) { for (const c of permsAll().filter(c => isCreature(c) && c.ctl !== ctx.seat && !l27Hexp(c, ctx.seat)).sort((a, b) => value(b) - value(a)).slice(0, op.n)) l27Freeze(c); },
+  l27Core(op, ctx) { for (const c of permsAll().filter(c => isType(c, 'artifact') && c.ctl !== ctx.seat && !l27Hexp(c, ctx.seat)).sort((a, b) => value(b) - value(a)).slice(0, op.n)) { log(`Se exilia ${cn(c)}.`, 'bad'); moveCard(c, 'exile'); } },
+  l27Ret(op, ctx) { const l = permsOf(ctx.seat).filter(c => op.f !== 'land' || isLand(c)).sort((a, b) => (value(a) + (isLand(a) ? (a.tapped ? -1 : 1) : 0)) - (value(b) + (isLand(b) ? (b.tapped ? -1 : 1) : 0))).slice(0, op.n); for (const c of l) { log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); moveCard(c, 'hand'); } },
+  l27May(op, ctx) { const c = ctx.src && G.cards[ctx.src.id]; if (!c || c.zone !== 'bf' || value(c) > 4) return; log(`${pn(ctx.seat)} sacrifica ${cn(c)}.`); sacrifice(c); for (const o of op.ops) applyOp(o, ctx, null); },
+  l27Surge(op, ctx, t) { const c = ctx.entered; if (t && c && P(c) > 0) applyOp({ k: 'dmg', n: P(c), f: 'any target' }, Object.assign({}, ctx, { src: c }), t); },
+  l27Self(op, ctx, t) { if (t && t.zone === 'bf') { const n = Math.max(0, P(t)); dealDamage(t, n, t); log(`${cn(t)} se hace ${n} de daño.`, 'bad'); } },
+  l27Caress(op, ctx, t) { if (!t || t.zone !== 'bf') return; const h = l27Is(t, 'human'), n = Math.max(0, T(t)); log(`Se destruye ${cn(t)}.`, 'bad'); destroy(t); if (h) applyOp({ k: 'gain', n }, ctx, null); },
+  l27Hex(op, ctx, t) { if (!t || t.zone !== 'bf') return; const pw = isPW(t); for (const k of Object.keys(t.cnt)) t.cnt[k] = 0; log(`${cn(t)} pierde todos sus contadores.`); recomputeMods(); void pw; sba(); },
+  l27Look(op, ctx, t) { if (!t || t.pl == null) return; const c = G.cards[G.p[t.pl].lib[0]]; if (c) toastTo(ctx.seat, `Arriba de la biblioteca de ${pn(t.pl)}: ${cn(c)}`); log(`${pn(ctx.seat)} mira la primera carta de la biblioteca de ${pn(t.pl)}.`); }
+});
+function l27Freeze(c) { if (!c.tapped) tapPerm(c); c.frozen = true; log(`${cn(c)} se gira y no se endereza en el próximo paso de su controlador.`); }
+Object.assign(XPROMPT, {
+  async l27Frost(op, pr) { for (const c of __R(ME, G, await l27Many(pr, 'cre', op.n))) l27Freeze(c); },
+  async l27Core(op, pr) { for (const c of __R(ME, G, await l27Many(pr, 'art', op.n))) { log(`Se exilia ${cn(c)}.`, 'bad'); moveCard(c, 'exile'); } },
+  async l27Ret(op, pr) { for (let i = 0; i < op.n; i++) { const c = __R(ME, G, await l25Must(permsOf(pr.ctx.seat).filter(x => op.f !== 'land' || isLand(x)), `${pr.title}: elige ${op.f === 'land' ? 'la tierra' : 'el permanente'} que vuelve a la mano`)); if (!c) return; log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); moveCard(c, 'hand'); } },
+  async l27May(op, pr) { const c = pr.ctx.src && G.cards[pr.ctx.src.id]; if (!c || c.zone !== 'bf' || !__R(ME, G, await askYesNo(pr.title, `¿Sacrificar ${D(c).name}? ${op.ops.map(opText).join(', ')}.`))) return; log(`${pn(pr.ctx.seat)} sacrifica ${cn(c)}.`); sacrifice(c); const n0 = UI.prompts.length; userOps(op.ops, pr.ctx, c); __R(ME, G, await resolveNewPrompts(n0)); }
+});
+const l27Many = async (pr, f, n) => { const got = [], excl = new Set(); for (let i = 0; i < n; i++) { const t = __R(ME, G, await pickTarget({ k: 'l27Art', f, excl }, pr.ctx, `${pr.title}: objetivo ${i + 1} de ${n} (Esc para terminar)`)); if (!t || !t.card) break; excl.add(t.card.id); got.push(t.card); } return got; };
+L26_PRE.l27Frost = async (op, pr) => { __R(ME, G, await l27Many(pr, 'cre', op.n)); }; L26_PRE.l27Core = async (op, pr) => { __R(ME, G, await l27Many(pr, 'art', op.n)); };
+Object.assign(XTEXT, { l27DmgN: op => `Daño igual a ${op.x ? 'X' : op.gyArt ? 'los artefactos de tu cementerio' : 'tus tierras de ese tipo'}${op.gain ? ' y ganas esas vidas' : ''}`, l27PumpX: () => 'Una criatura obtiene +X/+X', l27Sleep: op => `Girar las criaturas de un jugador${op.fz ? ' (no se enderezan)' : ''}`, l27Frost: op => `Girar hasta ${op.n} criaturas (no se enderezan)`, l27Core: () => 'Exiliar dos artefactos', l27Ret: op => op.f === 'land' ? 'Devolver dos tierras tuyas a la mano' : 'Devolver un permanente tuyo a la mano', l27May: () => 'Puedes sacrificarla', l27Surge: () => 'Hace daño igual a su fuerza a cualquier objetivo', l27Self: () => 'Una criatura se hace daño igual a su fuerza', l27Caress: () => 'Destruir una criatura (vidas si era Humano)', l27Hex: () => 'Quitar todos los contadores de un permanente', l27Look: () => 'Mirar la primera carta de una biblioteca' });
+// counterspells with a condition
+function l27Counter(op, s, c, x) { const d = D(c), o = x.owner; switch (op.l27) { case 'instant': return /\binstant\b/i.test(d.type_line); case 'artifact': return /\bartifact\b/i.test(d.type_line); case 'red or green': return (d.colors || []).some(k => k === 'R' || k === 'G'); case 'will': return permsOf(o).filter(isCreature).length > permsOf(s).filter(isCreature).length; case 'poison': return G.p[s].poison > 0; } return true; }
+
+/* ---------- lines: «it» in triggers, static bonuses ---------- */
+const l27NameOf = l => l.replace(/\bit gets\b/, '~ gets').replace(/^put (an?|two|three) (\+1\/\+1|-1\/-1) counters? on it$/, (x, n, k) => `put ${n} ${k} counter${n === 'a' ? '' : 's'} on ~`).replace(/^you may have it deal/, '~ deals');
+function l27Mods(t) { const m = t.match(/^(?:gets? ([+-]\d+)\/([+-]\d+))?(?:(?: and )?(?:has|have) ([a-z, ]+))?$/); if (!m || !t) return null; const kw = m[3] ? l27KW(m[3]) : []; if (!kw || (!m[1] && !kw.length)) return null; return { p: +(m[1] || 0), t: +(m[2] || 0), kw }; }
+function l27Cond(t) {
+  let m; if (t === '~ is equipped') return c => equipOf(c).length > 0; if (t === '~ is enchanted') return c => l27Auras(c).length > 0;
+  if (t === 'an opponent has 10 or less life') return c => oppsOf(c.ctl).some(o => alive(o) && G.p[o].life <= 10);
+  if (t === 'you have 5 or less life') return c => G.p[c.ctl].life <= 5;
+  if (t === 'you control three or more artifacts') return c => permsOf(c.ctl).filter(x => isType(x, 'artifact')).length >= 3;
+  if ((m = t.match(/^an opponent controls an? ([a-z]+)$/))) return c => oppsOf(c.ctl).some(o => permsOf(o).some(x => l27Is(x, m[1])));
+  if ((m = t.match(/^you control an? ([a-z]+)(?: creature)?$/))) return c => permsOf(c.ctl).some(x => l27Is(x, m[1]) || new RegExp('\\b' + m[1] + '\\b', 'i').test(D(x).type_line || ''));
+  return null;
+}
+const equipOf = c => permsAll().filter(x => x.att === c.id && isType(x, 'equipment')); const l27Auras = c => permsAll().filter(x => x.att === c.id && isType(x, 'aura'));
+const L27_WHO = [
+  [/^other creatures you control with defender$/, (c, x) => x !== c && x.ctl === c.ctl && hasKw(x, 'defender')],
+  [/^other creatures you control$/, (c, x) => x !== c && x.ctl === c.ctl],
+  [/^creatures you control$/, (c, x) => x.ctl === c.ctl],
+  [/^creature tokens you control$/, (c, x) => x.ctl === c.ctl && x.token],
+  [/^each creature you control with a level counter on it$/, (c, x) => x.ctl === c.ctl && (x.cnt.level || 0) > 0],
+  [/^creatures with flying your opponents control$/, (c, x) => x.ctl !== c.ctl && hasKw(x, 'flying')],
+  [/^creatures with flying$/, (c, x) => hasKw(x, 'flying')],
+  [/^creatures without flying$/, (c, x) => !hasKw(x, 'flying')],
+  [/^eldrazi spawn creatures you control$/, (c, x) => x.ctl === c.ctl && creTypes(D(x)).includes('Spawn')]
+];
+function l27Static(a, t) {
+  let m, md, cond = null, who = null;
+  const add = o => { (a.l27St ||= []).push(o); return x26Trig(a, { ev: 'l27flag' }); };
+  if (t === '~ gets -x/-x, where x is your life total') return add({ who: null, fn: c => ({ p: -G.p[c.ctl].life, t: -G.p[c.ctl].life, kw: [] }) });
+  if (t === 'all lands have indestructible') return add({ who: (c, x) => isLand(x), land: true, md: { p: 0, t: 0, kw: ['indestructible'] } });
+  if (t === "~ can't attack or block unless it's equipped") { a.l27Equip = true; return x26Trig(a, { ev: 'l27flag' }); }
+  if ((m = t.match(/^~ can't be blocked by ([a-z]+)s$/)) && ['wall', 'human'].includes(m[1])) { a.l27NoBlk = m[1]; return x26Trig(a, { ev: 'l27flag' }); }
+  if ((m = t.match(/^(noncreature|nonartifact) spells cost \{(\d+)\} more to cast$/))) { a.l27Tax = { f: m[1].slice(3), n: +m[2] }; return x26Trig(a, { ev: 'l27flag' }); }
+  let s = t;
+  if ((m = s.match(/^as long as ([^,]+), (.+)$/))) { cond = l27Cond(m[1]); if (!cond) return false; s = m[2]; } else if ((m = s.match(/^(.+?) as long as (.+)$/))) { cond = l27Cond(m[2]); if (!cond) return false; s = m[1]; }
+  if ((m = s.match(/^(?:it|~) ((?:gets|has) .+)$/))) { if (!cond) return false; md = l27Mods(m[1].replace(/, and |, /g, (x, i, q) => /has/.test(q.slice(0, i)) ? ', ' : x)); return md ? add({ cond, md }) : false; }
+  if ((m = s.match(/^(.+?) ((?:gets?|have) .+)$/))) { const w = L27_WHO.find(([re]) => re.test(m[1])); if (!w) return false; if (!cond && /^(other )?creatures you control$/.test(m[1]) && !/ -/.test(m[2])) return false; md = l27Mods(m[2]); return md ? add({ cond, who: w[1], md }) : false; }
+  void who; return false;
+}
+function l27Line2(a, l, PE) {
+  const t = l.replace(/\.$/, '').trim(); let m;
+  if (l27Static(a, t)) return true;
+  if ((m = t.match(/^when(?:ever)? ~ (attacks|dies|enters|deals combat damage to a player),? (.+)$/))) {
+    const e = l27NameOf(m[2]); if (e !== m[2] && !PE.l27q) { let r = parseEffects(m[2]); if (r.length) return false; r = /^~ gets \+(\d+)\/\+(\d+) until end of turn$/.test(e) ? (q => [{ k: 'selfPump', p: +q[1], t: +q[2] }])(e.match(/\+(\d+)\/\+(\d+)/)) : parseEffects(e); if (!r.length) return false; ({ attacks: a.attack, dies: a.dies, enters: a.etb, 'deals combat damage to a player': a.combatDmg })[m[1]].push(...r); return true; }
+  }
+  return false;
+}
+{ const _el27d = eoeLine; eoeLine = function (a, l, PE) { try { if (l27Line2(a, l, PE)) return true; } catch (e) { console.error('l27Line2', l, e); } return _el27d(a, l, PE); }; }
+{ const _rm27 = recomputeMods; recomputeMods = function () {
+  _rm27.apply(this, arguments);
+  try {
+    if (!G) return;
+    for (const id of G.bf) { const c = G.cards[id]; if (!c) continue; const a = AB(c); if (a.l27Equip && !equipOf(c).length) { (c.mods ||= newMods()).cantAtk = true; c.mods.cantBlk = true; } if (!a.l27St) continue;
+      for (const st of a.l27St) { if (st.cond && !st.cond(c)) continue; const md = st.fn ? st.fn(c) : st.md; const l = st.who ? (st.land ? permsAll() : permsAll().filter(isCreature)).filter(x => st.who(c, x)) : [c]; for (const x of l) { const mo = (x.mods ||= newMods()); mo.p += md.p; mo.t += md.t; mo.kw.push(...md.kw); } } }
+  } catch (e) { console.error(e); }
+}; }
+{ const _cb27 = canBlock; canBlock = function (b, a) { if (!_cb27.apply(this, arguments)) return false; const f = AB(a).l27NoBlk; return !(f && l27Is(b, f)); }; }
+{ const _cl27 = eoeCostLess; eoeCostLess = function (c, s) { let n = _cl27.apply(this, arguments) || 0; try { if (G) for (const x of permsAll()) { const q = AB(x).l27Tax; if (q && !isType(c, q.f)) n -= q.n; } } catch (e) { console.error(e); } return n; }; }
 </script>
 
 <script src="/config.js"></script>
