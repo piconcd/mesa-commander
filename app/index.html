@@ -522,7 +522,10 @@ function later(fn, ms) { if (LATER.w && document.hidden) { LATER.q.push([perform
 const sleep = ms => new Promise(r => later(r, ms));
 const rnd = n => Math.floor(Math.random() * n);
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// names of players and cards already in colour (pn, cn) are written as plain text wherever HTML isn't allowed (buttons, titles…)
+const unescNames = t => t.replace(/&(amp|lt|gt|quot|#39);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[k]));
+const plainNames = s => s.includes('<span class="') ? s.replace(/<span class="(?:pn|lc)"[^>]*>([^<]*)<\/span>/g, (m, t) => unescNames(t)) : s;
+const esc = s => plainNames(String(s ?? '')).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, twenty: 20, x: 0 };
 const XKW = ['mentor', 'evolve', 'undying', 'persist', 'umbra armor', 'totem armor', 'compleated'];
 const num = s => s == null ? 1 : (/^\d+$/.test(s) ? +s : (NUMW[String(s).toLowerCase()] ?? 1));
@@ -21202,7 +21205,7 @@ Object.assign(XPROMPT, {
      responses (with the cards it targets), in the log and in a notice. The same for people and bots, in combat or out of it.
    · Spells whose effects had their own window choose their targets when cast too, not when they resolve; auras as well.
    ===================================================================== */
-const l26Plain = t => String(t || '').replace(/<[^>]+>/g, '');
+const l26Plain = t => unescNames(String(t || '').replace(/<[^>]+>/g, ''));
 EOE_TGT.l26T = { valid: () => false, target: () => null }; // a target that can't be changed (a card in a graveyard…)
 XTEXT.l26T = () => '';
 const l26St = pr => { const src = pr && pr.ctx && pr.ctx.src; if (!src) return null; const c = G.cards[src.id] || src; const st = c.zone !== 'stack' ? L23_PRE.get(c) : null; return st && st.human && (st.aura || 'respTo' in pr.ctx) ? st : null; };

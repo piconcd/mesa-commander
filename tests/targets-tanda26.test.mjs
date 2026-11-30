@@ -11,7 +11,7 @@ function slice(from, to) {
   assert.ok(begin >= 0 && end > begin, `no encuentro ${from}`);
   return html.slice(begin, end);
 }
-const PLAIN = slice('const l26Plain = ', 'EOE_TGT.l26T');
+const PLAIN = slice('const unescNames = ', 'const plainNames') + slice('const l26Plain = ', 'EOE_TGT.l26T');
 
 function info(st, card, extra = {}) {
   const PRE = new WeakMap(); if (st) PRE.set(card, st); const BM = new WeakMap(); if (extra.bm) BM.set(card, extra.bm);
@@ -61,4 +61,12 @@ test('damage: «target player or planeswalker» is not a creature', () => {
   const cre = { card: { cre: true } }, pw = { card: { pw: true } }, ok = (f, x, s = 0) => vt({ k: 'dmg', f }, { seat: s }, x);
   assert.equal(ok('target player or planeswalker', cre), false); assert.equal(ok('target player or planeswalker', pw), true); assert.equal(ok('target creature', cre), true); assert.equal(ok('target creature', pw), false); assert.equal(ok('any target', pw), true); assert.equal(ok('target creature or player', cre), true);
   assert.equal(ok('target opponent', { pl: 0 }), false); assert.equal(ok('target opponent', { pl: 1 }), true);
+});
+
+test('names of players and cards are plain text in buttons and titles', () => {
+  const { esc } = new Function(slice('const unescNames = ', 'const NUMW') + '\nreturn { esc };')();
+  assert.equal(esc('<span class="pn" style="color:#8fc7f0">José</span> (40 vidas)'), 'José (40 vidas)');
+  assert.equal(esc('mano de <span class="pn" style="color:red">D&#39;Or &amp; Co</span>'), 'mano de D&#39;Or &amp; Co', 'escaped only once');
+  assert.equal(esc('<span class="lc" data-def="Gray Ogre">Gray Ogre</span>'), 'Gray Ogre');
+  assert.equal(esc('<img src=x>'), '&lt;img src=x&gt;', 'anything else is still escaped'); assert.equal(esc('<span class="pn">&lt;img src=x&gt;</span>'), '&lt;img src=x&gt;'); assert.equal(esc(null), '');
 });
