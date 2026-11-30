@@ -28,7 +28,7 @@ test('additional costs are read as costs, not as part of the effect', () => {
 test('a spell whose additional cost cannot be paid is not cast', async () => {
   const add = { k: 'l27', what: 'sac', n: 1, f: 'creature' }; const mine = []; const logs = [];
   const env = new Function('D', 'abOf', 'x26CanPayAdd', 'G', 'isBotSeat', 'asSeat', 'toast', 'log', 'pn', 'cn', '__R', 'ME',
-    'let castSpell = async () => "cast";\n' + slice('function l27NoCast(s, c) {', '// the cheapest things') + slice('const l27Why = ', '{ const _up27 = userPlay;') + '\nreturn { castSpell, l27NoCast };')(
+    'let castSpell = async () => "cast";\n' + slice('function l27NoCast(s, c) {', '// the cheapest things') + slice('let l27Why = ', '{ const _up27 = userPlay;') + '\nreturn { castSpell, l27NoCast };')(
     c => c, c => c.ab, () => mine.length > 0, {}, () => true, (s, f) => f(), () => {}, t => logs.push(t), () => 'J', () => 'C', (m, g, v) => v, 0);
   const c = { name: 'C', ab: { x26Add: add } };
   assert.equal(await env.castSpell(1, c), false); assert.equal(logs.length, 1); mine.push(1); assert.equal(await env.castSpell(1, c), 'cast');

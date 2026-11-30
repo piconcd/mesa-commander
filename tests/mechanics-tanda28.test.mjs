@@ -72,7 +72,7 @@ test('«if …» of the upkeep and the end step is checked: an unknown condition
 });
 
 test('«Human creature», «legendary creature»: both words', () => {
-  const G = {}; const code = NPCODE + 'let typeMatchDef = (d, phrase) => phrase.split(/ or | /).some(w => d.type_line.toLowerCase().includes(w));\n' + slice('const L28_TM = new Map();', '</script>').split('\n').slice(0, 14).join('\n') + '\nreturn typeMatchDef;';
+  const G = {}; const code = NPCODE + 'let typeMatchDef = (d, phrase) => phrase.split(/ or | /).some(w => d.type_line.toLowerCase().includes(w));\n' + slice('const L28_TM = new Map();', '\n\n/* =====') + '\nreturn typeMatchDef;';
   const tm = new Function('G', ...Object.keys(COMMON), code)(G, ...Object.values(COMMON)); const ogre = { type_line: 'Creature — Ogre' }, man = { type_line: 'Legendary Creature — Human' }, eq = { type_line: 'Artifact — Equipment' };
   assert.equal(tm(ogre, 'human creature'), false); assert.equal(tm(man, 'human creature'), true); assert.equal(tm(ogre, 'legendary creature'), false); assert.equal(tm(man, 'legendary creature'), true); assert.equal(tm(eq, 'artifact or human creature'), true); assert.equal(tm(ogre, 'artifact or creature'), true);
 });
