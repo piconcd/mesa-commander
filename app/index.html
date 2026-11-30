@@ -4963,6 +4963,7 @@ async function doCombat(s, attacks) {
   }
   const blockedBy = {};
   if (typeof lotrBlocks === 'function') lotrBlocks(blocks); for (const [b, a] of Object.entries(blocks)) { (blockedBy[a] ||= []).push(+b); const bc = G.cards[b], ac = G.cards[a]; if (bc) { bc.blocking = +a; if (AB(bc).blockFlyP && ac && hasKw(ac, 'flying')) { bc.tp += AB(bc).blockFlyP; log(`${cn(bc)} obtiene +${AB(bc).blockFlyP}/+0 al bloquear a una criatura voladora.`); } } }
+  l28Blocks(blocks);
   for (const aid of Object.keys(blockedBy)) for (const x of permsAll()) if (x.att === +aid && AB(x).equipBlocked && AB(x).equipBlocked.length) trigger(x, AB(x).equipBlocked);
   for (const a of attacks) { const c = G.cards[a.id]; if (c && c.zone === 'bf' && AB(c).guilt && !blockedBy[c.id] && alive(a.to)) { const n = G.p[a.to].gy.length; if (n) { loseLife(a.to, n); log(`${cn(c)} no es bloqueado: ${pn(a.to)} pierde ${n} vidas (cartas en su cementerio).`, 'bad'); } } }
   if (G.noxious && G.noxious.turn === G.turnsTaken) for (const bid of Object.keys(blocks)) { const b = G.cards[bid]; if (b) addPCtr(b.ctl, 'poison', 1, ' (Noxious Assault)'); }
@@ -21805,6 +21806,810 @@ function l27Line2(a, l, PE) {
 }; }
 { const _cb27 = canBlock; canBlock = function (b, a) { if (!_cb27.apply(this, arguments)) return false; const f = AB(a).l27NoBlk; return !(f && l27Is(b, f)); }; }
 { const _cl27 = eoeCostLess; eoeCostLess = function (c, s) { let n = _cl27.apply(this, arguments) || 0; try { if (G) for (const x of permsAll()) { const q = AB(x).l27Tax; if (q && !isType(c, q.f)) n -= q.n; } } catch (e) { console.error(e); } return n; }; }
+
+/* =====================================================================
+   Tanda 28, part 1: mechanics of 2009–2012 and 2019–2022.
+   Day and night (daybound, nightbound), disturb, encore, blitz, casualty, training, pack tactics, coven, adamant, boast, learn, exploit,
+   kicked counters, party, dungeons (venture) and the initiative (Undercity), d20 tables, «when it becomes the target», players with hexproof.
+   ===================================================================== */
+const l28Flag = (a, k, v = true) => { a[k] = v; return x26Trig(a, { ev: 'l28flag' }); };
+const l28Src = ctx => ctx && ctx.src ? G.cards[ctx.src.id] || ctx.src : null;
+/* ---------- day and night (CR 731) ---------- */
+function l28Set(to, why) {
+  if (!G || G.l28DN === to) return; const was = G.l28DN; G.l28DN = to; log(`${to === 'day' ? '☀ Se hace de día' : '☾ Se hace de noche'}${why ? ` (${why})` : ''}.`, 't');
+  l28Sync(); if (was) fxEv('l28dn', { to, s: G.active, ctl: null });
+}
+function l28Sync() { if (!G || !G.l28DN) return; let ch = false; for (const c of permsAll()) { const a = abOf(D(c)); if (G.l28DN === 'night' ? a.l28Day : a.l28Night) ch = tfInPlace(c) || ch; } if (ch) recomputeMods(); }
+{ const _mv28 = moveCard; moveCard = function (c, to, opts) {
+  const was = c && c.zone; let t2 = to;
+  // disturbed cards (and others): exiled instead of going to the graveyard
+  try { if (c && to === 'gy' && was === 'bf' && !c.token && G && abOf(D(c)).l28ExGy) t2 = 'exile'; } catch (e) { console.error(e); }
+  const r = _mv28.call(this, c, t2, opts);
+  try { if (G && c && c.zone === 'bf' && was !== 'bf') { const a = abOf(D(c)); if ((a.l28Day || a.l28Night || a.l28Neither) && !G.l28DN) l28Set('day'); else if (a.l28Day && G.l28DN === 'night') { tfInPlace(c); recomputeMods(); } } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _pz28 = putZone; putZone = function (c, zone, pos) { try { if (c && zone === 'gy' && !c.token && G && G.defs[c.n] && abOf(D(c)).l28ExGy) zone = 'exile'; } catch (e) { } return _pz28.call(this, c, zone, pos); }; }
+{ const _bt28 = beginTurn; beginTurn = function (s) {
+  let n = null; try { if (G && G.l28DN && G.l28Prev != null && G.p[G.l28Prev]) n = G.p[G.l28Prev].castThisTurn || 0; if (G) for (const c of permsAll()) if (c.l28Weak && c.l28Weak.by === s) c.l28Weak = null; } catch (e) { console.error(e); }
+  const r = _bt28.apply(this, arguments);
+  try { if (G) { if (n != null) { if (G.l28DN === 'day' && n === 0) l28Set('night', 'nadie lanzó hechizos en su turno'); else if (G.l28DN === 'night' && n >= 2) l28Set('day', 'dos o más hechizos en el turno anterior'); } G.l28Prev = s; } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _tb28 = turnbarHTML; turnbarHTML = function () { const h = _tb28.apply(this, arguments); try { if (!G) return h; let x = ''; if (G.l28DN) x += `<span title="${G.l28DN === 'day' ? 'Es de día: si alguien no lanza hechizos en su turno, se hará de noche' : 'Es de noche: si alguien lanza dos o más hechizos en su turno, se hará de día'}">${G.l28DN === 'day' ? '☀ Día' : '☾ Noche'}</span>`; for (const s of aliveSeats()) { const q = G.p[s].l28Dg; if (q) x += `<span title="Mazmorra de ${esc(G.p[s].name)}">⛫ ${esc(G.p[s].name)}: ${esc(q.room)}</span>`; } return x ? h.replace('<span class="sp"></span>', `<span class="tb-hint" style="display:inline-flex;gap:8px;flex-wrap:wrap">${x}</span><span class="sp"></span>`) : h; } catch (e) { console.error(e); return h; } }; }
+
+/* ---------- disturb: cast from the graveyard transformed ---------- */
+async function l28Disturb(s, c) {
+  const a = abOf(D(c)), q = a.l28Disturb; if (!q || c.zone !== 'gy' || c.owner !== s) return false; const bk = backKey(c); if (!bk) return false;
+  const sol = solve(s, { generic: q.generic, pips: q.pips }); if (!sol) { if (!isBotSeat(s)) toast('No tienes maná suficiente para perturbar.', true); return false; }
+  pay(s, sol); log(`${pn(s)} perturba ${cn(c)}.`); c.front = c.n; c.n = bk; c.l28Dist = true;
+  try { return __R(ME, G, await castSpell(s, c, { free: true })); } finally { c.l28Dist = false; if (c.zone !== 'bf' && c.zone !== 'stack' && c.front) { c.n = c.front; c.front = null; } }
+}
+async function l28User(c, fn) { if (UI.busy || !G || G.over) return; if (!sorcTiming(ME)) { toast('Solo como un conjuro (en tu fase principal).'); return; } closeModal(); pushUndo(); const n0 = UI.prompts.length; UI.busy = true; try { __R(ME, G, await fn()); __R(ME, G, await resolveNewPrompts(n0)); } catch (e) { if (e !== ABORT) console.error(e); } finally { UI.busy = false; sba(); render(); } }
+{ const _gm28 = gyMenuItems; gyMenuItems = function (c, items) { const r = _gm28.apply(this, arguments); try { const a = abOf(D(c)); if (a.l28Disturb) items.push({ label: `Perturbar: lanzarla transformada (${a.l28Disturb.text})`, fn: () => l28User(c, () => l28Disturb(ME, c)) }); if (a.l28Encore) items.push({ label: `Bis (encore ${a.l28Encore.text}): copias que atacan a cada oponente`, fn: () => l28User(c, async () => { l28Encore(ME, c); }) }); } catch (e) { console.error(e); } return r; }; }
+/* ---------- encore ---------- */
+function l28Encore(s, c) {
+  const q = abOf(D(c)).l28Encore; if (!q || c.zone !== 'gy') return false; const sol = solve(s, { generic: q.generic, pips: q.pips }); if (!sol) { if (!isBotSeat(s)) toast('No tienes maná suficiente.', true); return false; }
+  pay(s, sol); moveCard(c, 'exile'); log(`${pn(s)} usa bis (encore) con ${cn(c)}.`);
+  for (const o of oppsOf(s).filter(alive)) { const made = fxCopyOf(s, c, {}); for (const tk of [].concat(made || [])) if (tk && tk.id != null) { tk.tkw.push('haste'); tk.sick = false; tk.l27MustT = G.turnsTaken; tk.l28To = o; tk.fxSacEnd = G.turnsTaken; } }
+  return true;
+}
+/* ---------- blitz: an alternative cost chosen when playing the card ---------- */
+{ const _fc28 = fullCost; fullCost = function (c, s) { const r = _fc28.apply(this, arguments); try { if (r && c && c.l28Alt && c.zone === 'hand') { const b = c.l28Alt; return Object.assign({}, r, { generic: b.generic, pips: b.pips.map(p => p.slice()), x: 0 }); } } catch (e) { console.error(e); } return r; }; }
+{ const _up28 = userPlay; userPlay = async function (c) {
+  let set = false;
+  try { const q = G && c && c.zone === 'hand' && !UI.busy && !UI.mullStage && abOf(D(c)).l28Blitz; if (q) { const i = __R(ME, G, await askChoice(`${D(c).name}: ¿cómo lo lanzas?`, [`Normal ${D(c).mana_cost}`, `Blitz ${q.text}: prisa, se sacrifica al final y robas una carta si muere`, 'Cancelar'])); if (i == null || +i === 2) return; if (+i === 1) { c.l28Alt = q; c.l28BlitzT = G.turnsTaken; set = true; } } } catch (e) { if (e === ABORT) throw e; console.error(e); }
+  try { return __R(ME, G, await _up28.apply(this, arguments)); } finally { c.l28Alt = null; if (set && c.zone === 'bf') l28BlitzOn(c); else if (set) c.l28BlitzT = null; }
+}; }
+function l28BlitzOn(c) { c.tkw.push('haste'); c.sick = false; c.fxSacEnd = G.turnsTaken; c.l28Blitz = true; log(`${cn(c)} entra con blitz: prisa y se sacrifica al final del turno.`); recomputeMods(); }
+{ const _fe28 = fxEv; fxEv = function (ev, info) { const r = _fe28.apply(this, arguments); try { if (G && ev === 'dies' && info && info.c && info.c.l28Blitz) { info.c.l28Blitz = false; const s = info.ctl != null ? info.ctl : info.c.owner; if (alive(s)) { drawCards(s, 1); log(`${pn(s)} roba una carta (blitz).`); } } } catch (e) { console.error(e); } return r; }; }
+/* ---------- casualty ---------- */
+{ const _cs28 = castSpell; castSpell = async function (s, c, opts) {
+  let copy = false; let cols = null;
+  try {
+    if (G && c) {
+      cols = l28Cols(s, opts);
+      const n = abOf(D(c)).l28Casualty;
+      if (n) { const list = permsOf(s).filter(x => isCreature(x) && P(x) >= n && x !== c); let v = null; if (list.length) v = isBotSeat(s) ? bestBy(list.filter(x => x.token || value(x) < 3.5), x => -value(x)) : __R(ME, G, await asSeat(s, () => pickFromList(list, `${D(c).name}: víctima (casualty ${n}): elige la criatura que sacrificas para copiar el hechizo (Cancelar = no)`))); if (v) { log(`${pn(s)} sacrifica ${cn(v)} (víctima).`); sacrifice(v); copy = true; } }
+      c.l28Cols = cols;
+    }
+  } catch (e) { if (e === ABORT) throw e; console.error(e); }
+  const r = __R(ME, G, await _cs28.apply(this, arguments));
+  if (r && copy && !G.over) { log(`${pn(s)} copia ${cn(c)} (víctima).`, 't'); __R(ME, G, await castCopy(s, c)); }
+  return r;
+}; }
+// colours of the mana that has just been paid (adamant)
+let L28_PAY = null;
+{ const _py28 = pay; pay = function (s, sol) { try { if (sol) { const n = { W: 0, U: 0, B: 0, R: 0, G: 0 }; for (const c of sol.cards || []) { const m = manaOf(c); for (const k of (m && m.cols) || []) if (n[k] != null) n[k] += Math.max(1, (m.amt | 0) || 1); } for (const i of sol.pool || []) { const u = (G.p[s].pool || [])[i]; for (const k of (u && u.cols) || []) if (n[k] != null) n[k]++; } L28_PAY = { s, t: G.turnsTaken, n, tot: (sol.cards || []).length + (sol.pool || []).length }; } } catch (e) { } return _py28.apply(this, arguments); }; }
+function l28Cols(s, opts) { const q = L28_PAY; L28_PAY = null; return q && q.s === s && q.t === G.turnsTaken && !(opts && opts.free) ? q.n : null; }
+/* ---------- conditions ---------- */
+const L28_COL = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+{ const _cc28 = cdCond; cdCond = function (c) {
+  let m; const t = String(c);
+  if ((m = t.match(/^at least three (white|blue|black|red|green) mana was spent to cast (?:this spell|~)$/))) return { k: 'l28adam', c: L28_COL[m[1]], text: t };
+  if (t === 'you control three or more creatures with different powers') return { k: 'l28coven', text: t };
+  if (t === 'you attacked with creatures with total power 6 or greater this combat') return { k: 'l28pack', text: t };
+  if (t === "you've completed a dungeon") return { k: 'l28dung', text: t };
+  if (t === "it's night" || t === "it's day") return { k: 'l28dn', v: t.slice(5), text: t };
+  return _cc28.apply(this, arguments);
+}; }
+{ const _co28 = cdOk; cdOk = function (sp, ctx) {
+  if (sp && G && ctx) switch (sp.k) {
+    case 'l28adam': { const c = l28Src(ctx); return !!(c && c.l28Cols && c.l28Cols[sp.c] >= 3); }
+    case 'l28coven': return l28Coven(ctx.seat);
+    case 'l28pack': return permsOf(ctx.seat).filter(c => c.atk != null).reduce((q, c) => q + Math.max(0, P(c)), 0) >= 6;
+    case 'l28dung': return (G.p[ctx.seat].l28Done || []).length > 0;
+    case 'l28dn': return G.l28DN === sp.v;
+  }
+  return _co28.apply(this, arguments);
+}; }
+const l28Coven = s => new Set(permsOf(s).filter(isCreature).map(P)).size >= 3;
+const l28Party = s => { const L = permsOf(s).filter(isCreature).map(c => ['cleric', 'rogue', 'warrior', 'wizard'].filter(t => creTypes(D(c)).some(z => z.toLowerCase() === t) || abOf(D(c)).changeling || abOf(D(c)).l28AllParty)); let best = 0; const go = (i, used) => { best = Math.max(best, used.size); if (i >= L.length || best === 4) return; for (const t of L[i]) if (!used.has(t)) { used.add(t); go(i + 1, used); used.delete(t); } go(i + 1, used); }; go(0, new Set()); return best; };
+{ const _cl28 = eoeCostLess; eoeCostLess = function (c, s) { let n = _cl28.apply(this, arguments) || 0; try { const q = G && c ? abOf(D(c)).l28PartyLess : 0; if (q) n += q * l28Party(s); } catch (e) { console.error(e); } return n; }; }
+/* ---------- boast: only if it attacked this turn, once each turn ---------- */
+{ const _dc28 = doCombat; doCombat = async function (s, atks) { try { for (const a of atks || []) { const c = G.cards[a.id]; if (c) { c.l28AtkT = G.turnsTaken; } } } catch (e) { console.error(e); } return __R(ME, G, await _dc28.apply(this, arguments)); }; }
+{ const _lc28 = lotrActCond; lotrActCond = function (k, c, s) { if (k && k.l28Boast && c && (c.l28AtkT !== G.turnsTaken)) return 'Alardear: solo si esta criatura ha atacado este turno.'; return _lc28.apply(this, arguments); }; }
+/* ---------- training ---------- */
+XOPS.l28Train = function (op, ctx) { const c = l28Src(ctx); if (!c || c.zone !== 'bf') return; if (permsOf(c.ctl).some(x => x !== c && x.atk != null && P(x) > P(c))) { addCounters(c, 1, 'p1', true); log(`${cn(c)} entrena: contador +1/+1.`); fxEv('l28train', { c, ctl: c.ctl, s: c.ctl }); } };
+XTEXT.l28Train = () => 'Entrenamiento: +1/+1 si ataca con otra de más fuerza';
+/* ---------- learn (no sideboard in Commander): you may discard a card; if you do, draw a card (CR 701.48) ---------- */
+XOPS.l28Learn = function (op, ctx) { const s = ctx.seat; const w = worstInHand(s); if (!w || value(w) > 3 && !(isLand(w) && permsOf(s).filter(isLand).length > 5)) return; moveCard(w, 'gy'); drawCards(s, 1); log(`${pn(s)} aprende: descarta ${cn(w)} y roba una carta.`); };
+XPROMPT.l28Learn = async function (op, pr) { const s = pr.ctx.seat; const h = G.p[s].hand.map(id => G.cards[id]); if (!h.length) return; const c = __R(ME, G, await pickFromList(h, `${pr.title}: aprender: puedes descartar una carta para robar otra (Cancelar = no)`)); if (c) { moveCard(c, 'gy'); drawCards(s, 1); log(`${pn(s)} aprende: descarta ${cn(c)} y roba una carta.`); } };
+XTEXT.l28Learn = () => 'Aprender (puedes descartar una carta para robar otra)';
+/* ---------- exploit ---------- */
+Object.assign(XOPS, { l28Exploit(op, ctx) { const s = ctx.seat, c = l28Src(ctx); const v = bestBy(permsOf(s).filter(x => isCreature(x) && (x.token || value(x) < 3)), x => -value(x)); if (!v) return; log(`${pn(s)} explota ${cn(v)}.`); sacrifice(v); for (const o of op.ops) { const t = needsTarget(o) ? aiTarget(o, ctx) : null; if (needsTarget(o) && !t) continue; applyOp(o, ctx, t); } void c; } });
+XPROMPT.l28Exploit = async function (op, pr) { const s = pr.ctx.seat; const l = permsOf(s).filter(isCreature); const v = l.length ? __R(ME, G, await pickFromList(l, `${pr.title}: explotar: puedes sacrificar una criatura (Cancelar = no)`)) : null; if (!v) return; log(`${pn(s)} explota ${cn(v)}.`); sacrifice(v); const n0 = UI.prompts.length; userOps(op.ops, pr.ctx, l28Src(pr.ctx)); __R(ME, G, await resolveNewPrompts(n0)); };
+XTEXT.l28Exploit = op => 'Explotar: ' + op.ops.map(opText).join(', ');
+/* ---------- «when ~ becomes the target of a spell or ability, sacrifice it» ---------- */
+const l28Illu = t => { const c = t && (t.card || (t.zone ? t : null)); if (!c || c.zone !== 'bf' || !AB(c).l28Illusion) return false; log(`${cn(c)} se convierte en objetivo y se sacrifica.`, 'bad'); sacrifice(c); return true; };
+{ const _tl28 = l26Tell; l26Tell = function (s, c) { const r = _tl28.apply(this, arguments); try { for (const q of l26Info(c).tg) if (q.t && q.t.card) l28Illu(q.t); } catch (e) { console.error(e); } return r; }; }
+{ const _ao28 = applyOp; applyOp = function (op, ctx, t) { try { if (G && t && op && ctx && ctx.src && !('respTo' in ctx) && needsTarget(op) && t.zone === 'bf' && AB(t).l28Illusion) { l28Illu(t); return; } } catch (e) { console.error(e); } return _ao28.apply(this, arguments); }; }
+/* ---------- players with hexproof ---------- */
+const l28HexP = (o, s) => o !== s && permsOf(o).some(x => AB(x).l28HexPl);
+{ const _vt28 = validTarget; validTarget = function (op, ctx, x) { if (G && x && x.pl != null && ctx && ctx.seat != null && l28HexP(x.pl, ctx.seat)) return false; return _vt28.apply(this, arguments); }; }
+{ const _at28 = aiTarget; aiTarget = function (op, ctx) { const t = _at28.apply(this, arguments); if (G && t && t.pl != null && ctx && l28HexP(t.pl, ctx.seat)) { const o = oppsOf(ctx.seat).filter(q => alive(q) && !l28HexP(q, ctx.seat))[0]; return o == null ? null : { pl: o }; } return t; }; }
+
+/* ---------- dungeons ---------- */
+const L28_DG = {
+  'Lost Mine of Phandelver': { start: 'Cave Entrance', rooms: { 'Cave Entrance': ['scry 1', ['Goblin Lair', 'Mine Tunnels']], 'Goblin Lair': ['create a 1/1 red goblin creature token', ['Storeroom', 'Dark Pool']], 'Mine Tunnels': ['create a treasure token', ['Dark Pool', 'Fungi Cavern']], Storeroom: ['put a +1/+1 counter on target creature', ['Temple of Dumathoin']], 'Dark Pool': ['each opponent loses 1 life and you gain 1 life', ['Temple of Dumathoin']], 'Fungi Cavern': ['§weak', ['Temple of Dumathoin']], 'Temple of Dumathoin': ['draw a card', []] } },
+  'Dungeon of the Mad Mage': { start: 'Yawning Portal', rooms: { 'Yawning Portal': ['you gain 1 life', ['Dungeon Level']], 'Dungeon Level': ['scry 1', ['Goblin Bazaar', 'Twisted Caverns']], 'Goblin Bazaar': ['create a treasure token', ['Lost Level']], 'Twisted Caverns': ['§noatk', ['Lost Level']], 'Lost Level': ['scry 2', ['Runestone Caverns', "Muiral's Graveyard"]], 'Runestone Caverns': ['§rune', ['Deep Mines']], "Muiral's Graveyard": ['create two 1/1 black skeleton creature tokens', ['Deep Mines']], 'Deep Mines': ['scry 3', ["Mad Wizard's Lair"]], "Mad Wizard's Lair": ['§lair', []] } },
+  'Tomb of Annihilation': { start: 'Trapped Entry', rooms: { 'Trapped Entry': ['§eachlose', ['Veils of Fear', 'Oubliette']], 'Veils of Fear': ['§veils', ['Sandfall Cell']], 'Sandfall Cell': ['§sand', ['Cradle of the Death God']], Oubliette: ['§oubl', ['Cradle of the Death God']], 'Cradle of the Death God': ['§atropal', []] } },
+  Undercity: { start: 'Secret Entrance', own: true, rooms: { 'Secret Entrance': ['search your library for a basic land card, reveal it, put it into your hand, then shuffle', ['Forge', 'Lost Well']], Forge: ['put two +1/+1 counters on target creature', ['Trap!', 'Arena']], 'Lost Well': ['scry 2', ['Arena', 'Stash']], 'Trap!': ['§trap', ['Archives']], Arena: ['goad target creature', ['Archives', 'Catacombs']], Stash: ['create a treasure token', ['Catacombs']], Archives: ['draw a card', ['Throne of the Dead Three']], Catacombs: ['create a 4/1 black skeleton creature token with menace', ['Throne of the Dead Three']], 'Throne of the Dead Three': ['§throne', []] } }
+};
+const L28_ROOM = { '§weak': 'Una criatura obtiene -4/-0 hasta tu próximo turno', '§noatk': 'Una criatura no puede atacar hasta tu próximo turno', '§rune': 'Exilia dos cartas de arriba: puedes jugarlas', '§lair': 'Roba tres cartas y puedes lanzar una gratis', '§eachlose': 'Cada jugador pierde 1 vida', '§veils': 'Cada jugador pierde 2 vidas si no descarta', '§sand': 'Cada jugador pierde 2 vidas si no sacrifica una criatura, artefacto o tierra', '§oubl': 'Descarta una carta y sacrifica una criatura, un artefacto y una tierra', '§atropal': 'Crea The Atropal, un 4/4 negro con toque mortal', '§trap': 'Un jugador pierde 5 vidas', '§throne': 'Revela diez cartas y pon una criatura con tres contadores +1/+1' };
+const l28RoomTxt = k => L28_ROOM[k] || l28Ops(k).map(opText).join(', ');
+const l28Ops = k => (k[0] === '§' ? [{ k: 'l28Room', r: k }] : parseEffects(k));
+EOE_TGT.l28RoomT = { valid: (op, ctx, x) => op.r === '§trap' ? !!(x && x.pl != null && alive(x.pl) && !l28HexP(x.pl, ctx.seat)) : !!(x && x.card && x.card.zone === 'bf' && isCreature(x.card) && !l27Hexp(x.card, ctx.seat)), target: (op, ctx) => { if (op.r === '§trap') { const o = weakestOpp(ctx.seat); return o == null ? null : { pl: o }; } return bestBy(permsAll().filter(c => isCreature(c) && c.ctl !== ctx.seat && !l27Hexp(c, ctx.seat)), P) || null; } };
+XOPS.l28RoomT = function (op, ctx, t) { if (!t) return; if (op.r === '§trap') { if (t.pl != null) { loseLife(t.pl, 5); log(`${pn(t.pl)} pierde 5 vidas.`, 'bad'); } return; } t.l28Weak = { by: ctx.seat, p: op.r === '§weak' ? -4 : 0, no: op.r === '§noatk' }; log(`${cn(t)} ${op.r === '§weak' ? 'obtiene -4/-0' : 'no puede atacar'} hasta el próximo turno de ${pn(ctx.seat)}.`); recomputeMods(); };
+XTEXT.l28RoomT = op => L28_ROOM[op.r];
+{ const _rm28 = recomputeMods; recomputeMods = function () { _rm28.apply(this, arguments); try { if (G) for (const id of G.bf) { const c = G.cards[id]; if (!c) continue; if (c.l28Weak) { (c.mods ||= newMods()).p += c.l28Weak.p; if (c.l28Weak.no) c.mods.cantAtk = true; } } } catch (e) { console.error(e); } }; }
+const L28_R = {
+  '§rune': s => applyOp({ k: 'impulse', n: 2, whose: 'you', forever: true }, { seat: s }, null),
+  '§eachlose': () => { for (const o of aliveSeats()) loseLife(o, 1); log('Cada jugador pierde 1 vida.', 'bad'); },
+  '§atropal': s => { makeToken(s, { name: 'The Atropal', p: 4, t: 4, colors: ['B'], kws: ['deathtouch'], type: 'Legendary Token Creature — God Horror' }); log(`${pn(s)} crea The Atropal.`, 't'); },
+  '§lair': s => { const h0 = new Set(G.p[s].hand); drawCards(s, 3); const got = G.p[s].hand.filter(id => !h0.has(id)).map(id => G.cards[id]); log(`${pn(s)} roba y revela ${got.map(cn).join(', ')}.`); const c = bestBy(got.filter(x => !isLand(x)), x => D(x).cmc || 0); if (c) (G.pcast || (G.pcast = [])).push({ s, id: c.id, hand: true }); }
+};
+CHGEN.l28Tomb = function* (s, op) {
+  for (const o of apnapOrder(aliveSeats())) {
+    if (op.r === '§veils') { const h = G.p[o].hand.map(id => G.cards[id]); const c = h.length ? yield { t: 'pick', o, list: h, title: 'Veils of Fear: descarta una carta o pierde 2 vidas (Cancelar = perder 2 vidas)', optional: true, ai: l => (G.p[o].life < 12 ? worstInHand(o) : null) } : null; if (c) { moveCard(c, 'gy'); log(`${pn(o)} descarta ${cn(c)}.`); } else { loseLife(o, 2); log(`${pn(o)} pierde 2 vidas.`, 'bad'); } }
+    else { const l = permsOf(o).filter(c => isCreature(c) || isType(c, 'artifact') || isLand(c)); const c = l.length ? yield { t: 'pick', o, list: l, title: 'Sandfall Cell: sacrifica una criatura, artefacto o tierra, o pierde 2 vidas (Cancelar = perder 2 vidas)', optional: true, ai: q => bestBy(q.filter(x => x.token && value(x) < 2), x => -value(x)) || null } : null; if (c) { log(`${pn(o)} sacrifica ${cn(c)}.`); sacrifice(c); } else { loseLife(o, 2); log(`${pn(o)} pierde 2 vidas.`, 'bad'); } }
+  }
+};
+CHWHO.l28Tomb = () => aliveSeats();
+CHGEN.l28Oubl = function* (s) {
+  const h = G.p[s].hand.map(id => G.cards[id]); if (h.length) { const c = (yield { t: 'pick', o: s, list: h, title: 'Oubliette: descarta una carta', ai: () => worstInHand(s) }) || h[0]; moveCard(c, 'gy'); log(`${pn(s)} descarta ${cn(c)}.`); }
+  for (const [f, n] of [[isCreature, 'una criatura'], [x => isType(x, 'artifact'), 'un artefacto'], [isLand, 'una tierra']]) { const l = permsOf(s).filter(f); if (!l.length) continue; const c = l.length === 1 ? l[0] : (yield { t: 'pick', o: s, list: l, title: `Oubliette: sacrifica ${n}`, ai: q => l27Cheap(q, 1)[0] }) || l[0]; log(`${pn(s)} sacrifica ${cn(c)}.`); sacrifice(c); }
+};
+CHWHO.l28Oubl = s => [s];
+XOPS.l28Room = function (op, ctx) { const s = ctx.seat; if (['§weak', '§noatk', '§trap'].includes(op.r)) { const o2 = { k: 'l28RoomT', r: op.r }; const t = aiTarget(o2, ctx); if (t) applyOp(o2, ctx, t); return; } if (op.r === '§veils' || op.r === '§sand') { chGo('l28Tomb', s, { r: op.r }, ctx, op.r === '§veils' ? 'Veils of Fear' : 'Sandfall Cell'); return; } if (op.r === '§oubl') { chGo('l28Oubl', s, {}, ctx, 'Oubliette'); return; } if (op.r === '§throne') { const top = G.p[s].lib.slice(0, 10).map(id => G.cards[id]); l28Throne(s, bestBy(top.filter(isCreatureCard), c => (D(c).cmc || 0) + basePT(D(c).power)), top); return; } const f = L28_R[op.r]; if (f) f(s, ctx); };
+XPROMPT.l28Room = async function (op, pr) {
+  const s = pr.ctx.seat;
+  if (['§weak', '§noatk', '§trap'].includes(op.r)) { const o2 = { k: 'l28RoomT', r: op.r }; const t = __R(ME, G, await pickTarget(o2, pr.ctx, `${pr.title}: ${L28_ROOM[op.r]}`)); if (t) applyOp(o2, pr.ctx, t.card || t); return; }
+  if (op.r === '§throne') { const top = G.p[s].lib.slice(0, 10).map(id => G.cards[id]); const l = top.filter(isCreatureCard); const c = l.length ? __R(ME, G, await pickFromList(l, 'Throne of the Dead Three: elige la criatura que pones en el campo')) : null; l28Throne(s, c, top); return; }
+  if (op.r === '§lair') { const h0 = new Set(G.p[s].hand); drawCards(s, 3); const got = G.p[s].hand.filter(id => !h0.has(id)).map(id => G.cards[id]); log(`${pn(s)} roba y revela ${got.map(cn).join(', ')}.`); const l = got.filter(x => !isLand(x)); const c = l.length ? __R(ME, G, await pickFromList(l, "Mad Wizard's Lair: puedes lanzar una gratis (Cancelar = no)")) : null; if (c) { const n0 = UI.prompts.length; __R(ME, G, await castSpell(s, c, { free: true })); __R(ME, G, await resolveNewPrompts(n0)); } return; }
+  XOPS.l28Room(op, pr.ctx);
+};
+XTEXT.l28Room = op => L28_ROOM[op.r];
+function l28Throne(s, c, top) { log(`${pn(s)} revela ${top.length} cartas (Throne of the Dead Three).`); if (c) { moveCard(c, 'bf', { ctl: s }); addCounters(c, 3, 'p1', true); c.tkw.push('hexproof'); log(`${cn(c)} entra con tres contadores +1/+1.`, 't'); } shuffle(G.p[s].lib); }
+// enter the room: its ability goes off; completing the dungeon
+function l28Enter(s, dg, room) {
+  const p = G.p[s]; const R = L28_DG[dg].rooms[room]; p.l28Dg = R[1].length ? { d: dg, room } : null; log(`${pn(s)} entra en ${esc(room)} (${esc(dg)}): ${esc(l28RoomTxt(R[0]))}.`, 't');
+  if (!R[1].length) { (p.l28Done ||= []).push(dg); log(`${pn(s)} completa ${esc(dg)}.`, 'good'); }
+  seatOps(s, l28Ops(R[0]), { src: null }, `${dg} — ${room}`); fxEv('l28venture', { s, ctl: s, c: null }); if (!R[1].length) fxEv('l28done', { s, ctl: s, c: null }); recomputeMods();
+}
+function l28DgNext(s, under) { const q = G.p[s].l28Dg; if (q) return { d: q.d, next: L28_DG[q.d].rooms[q.room][1] }; return under ? { d: 'Undercity', next: ['Secret Entrance'] } : { d: null, next: Object.keys(L28_DG).filter(d => !L28_DG[d].own) }; }
+XOPS.l28Venture = function (op, ctx) { const s = ctx.seat; const w = l28DgNext(s, op.under); const x = w.next.length === 1 ? w.next[0] : w.d ? w.next[rnd(w.next.length)] : 'Lost Mine of Phandelver'; if (w.d) l28Enter(s, w.d, x); else l28Enter(s, x, L28_DG[x].start); };
+XPROMPT.l28Venture = async function (op, pr) {
+  const s = pr.ctx.seat, w = l28DgNext(s, op.under); let x = w.next[0]; const n0 = UI.prompts.length;
+  if (w.next.length > 1) { const i = __R(ME, G, await askChoice(w.d ? `${w.d}: ¿a qué sala vas?` : '¿En qué mazmorra entras?', w.next.map(n => w.d ? `${n} — ${l28RoomTxt(L28_DG[w.d].rooms[n][0])}` : `${n} (${Object.keys(L28_DG[n].rooms).length} salas)`))); x = w.next[i != null && +i >= 0 ? +i : 0]; }
+  if (w.d) l28Enter(s, w.d, x); else l28Enter(s, x, L28_DG[x].start); __R(ME, G, await resolveNewPrompts(n0));
+};
+XTEXT.l28Venture = op => op.under ? 'Aventurarse en Undercity' : 'Aventurarse en la mazmorra';
+// the initiative
+const l28Init = s => { G.p.forEach(q => { pctr(q).initiative = false; }); pctr(G.p[s]).initiative = true; log(`${pn(s)} toma la iniciativa.`, 't'); seatOps(s, [{ k: 'l28Venture', under: true }], { src: null }, 'La iniciativa'); };
+{ const _ao28b = applyOp; applyOp = function (op, ctx) { if (G && op && op.k === 'flagp' && op.type === 'initiative' && ctx) { l28Init(ctx.seat); return; } return _ao28b.apply(this, arguments); }; }
+{ const _xu28 = xUpkeep; xUpkeep = function (s) { const r = _xu28.apply(this, arguments); try { if (G && !G.over && alive(s) && pctr(G.p[s]).initiative) seatOps(s, [{ k: 'l28Venture', under: true }], { src: null }, 'La iniciativa'); } catch (e) { console.error(e); } return r; }; }
+{ const _dp28 = damagePlayer; damagePlayer = function (s, n, src) { const r = _dp28.apply(this, arguments); try { if (G && !G.over && n > 0 && src && src.atk != null && G.phase === 'combat' && pctr(G.p[s]).initiative && src.ctl !== s && isCreature(src)) l28Init(src.ctl); } catch (e) { console.error(e); } return r; }; }
+
+/* ---------- d20 tables: «Roll a d20.» and the lines «1—9 | …» ---------- */
+const L28_D20 = new WeakMap();
+{ const _ab28 = abOf; abOf = function (d) {
+  if (d && d.oracle_text && /^\d+(?:—\d+)? \|/m.test(d.oracle_text)) { let x = L28_D20.get(d); if (!x || x.oracle_text0 !== d.oracle_text) { x = Object.assign({}, d, { oracle_text: d.oracle_text.replace(/\n(\d+(?:—\d+)?) \| ([^\n]+)/g, (m, r, t) => ` §${r.replace('—', '-')}§ ${t.replace(/\.$/, '').replace(/;/g, ',')};`), oracle_text0: d.oracle_text }); L28_D20.set(d, x); } return _ab28.call(this, x); }
+  return _ab28.apply(this, arguments);
+}; }
+function l28Roll(t, PE) {
+  const m = t.match(/^(.*?)roll a d20\. ?(.*?)(§.+)$/); if (!m) return null; const pre = m[1].trim().replace(/[.,]$/, '').replace(/,? then$/, ''); if (m[2].trim()) return null;
+  const rows = []; for (const q of m[3].matchAll(/§(\d+)(?:-(\d+))?§ ([^;§]+);?/g)) { const ops = PE(q[3].trim().replace(/\.$/, '')); if (!ops.length) return null; rows.push({ lo: +q[1], hi: +(q[2] || q[1]), ops, txt: q[3].trim() }); }
+  if (!rows.length) return null; const a = pre ? PE(pre) : []; if (pre && !a.length) return null; return [...a, { k: 'l28D20', rows }];
+}
+XOPS.l28D20 = function (op, ctx) { const n = 1 + rnd(20); const q = op.rows.find(r => n >= r.lo && n <= r.hi); log(`${pn(ctx.seat)} tira un d20: sale ${n}${q ? ` → ${esc(l28Tx(q.txt, ctx))}` : ''}.`); fxEv('l28roll', { s: ctx.seat, ctl: ctx.seat, n, c: null }); if (q) runOpsAI(q.ops, Object.assign({}, ctx, { amount: n })); };
+XPROMPT.l28D20 = async function (op, pr) { const n = 1 + rnd(20); const s = pr.ctx.seat; const q = op.rows.find(r => n >= r.lo && n <= r.hi); log(`${pn(s)} tira un d20: sale ${n}${q ? ` → ${esc(l28Tx(q.txt, pr.ctx))}` : ''}.`); toast(`d20: ${n}`); fxEv('l28roll', { s, ctl: s, n, c: null }); if (!q) return; const n0 = UI.prompts.length; userOps(q.ops, Object.assign({}, pr.ctx, { amount: n }), l28Src(pr.ctx)); __R(ME, G, await resolveNewPrompts(n0)); };
+XTEXT.l28D20 = op => 'Tirar un d20: ' + op.rows.map(r => `${r.lo}${r.hi !== r.lo ? '-' + r.hi : ''}: ${r.ops.map(opText).join(', ')}`).join(' / ');
+
+/* ---------- lines and sentences ---------- */
+const l28Cost = t => { const pc = parseCost(t); return { generic: pc.generic, pips: pc.pips, text: t.toUpperCase() }; };
+function l28Line(a, l, PE) {
+  const t = l.replace(/\s+([.,])/g, '$1').replace(/\.$/, '').trim(); let m;
+  if (t === 'daybound') return l28Flag(a, 'l28Day'); if (t === 'nightbound') return l28Flag(a, 'l28Night');
+  if (t === "if it's neither day nor night, it becomes day as ~ enters") return l28Flag(a, 'l28Neither');
+  if ((m = t.match(/^whenever day becomes night or night becomes day, (.+)$/))) { const ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: 'l28dn', ops }); }
+  if ((m = t.match(/^disturb ((?:\{[^}]+\})+)$/))) return l28Flag(a, 'l28Disturb', l28Cost(m[1]));
+  if (t === 'if ~ would be put into a graveyard from anywhere, exile it instead') return l28Flag(a, 'l28ExGy');
+  if ((m = t.match(/^encore ((?:\{[^}]+\})+)$/))) return l28Flag(a, 'l28Encore', l28Cost(m[1]));
+  if ((m = t.match(/^blitz ((?:\{[^}]+\})+)$/))) return l28Flag(a, 'l28Blitz', l28Cost(m[1]));
+  if ((m = t.match(/^casualty (\d+)$/))) return l28Flag(a, 'l28Casualty', +m[1]);
+  if (t === 'training') { a.attack.push({ k: 'l28Train' }); return true; }
+  if ((m = t.match(/^whenever ~ trains, (.+)$/))) { const ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: 'l28train', selfOnly: true, self: true, ops }); }
+  if ((m = t.match(/^boast — (.+?): (.+)$/))) { const act = x26Act(`${m[1]}: ${m[2]}`, l); if (!act || act.manual || !act.ops || !act.ops.length) return false; act.cond = Object.assign({}, act.cond || {}, { l28Boast: true }); act.x26c = Object.assign({}, act.x26c || {}, { once: 'turn' }); act.x26key = act.x26key || ++X26_ACTKEY; act.text = 'Alardear — ' + m[1] + ': ' + m[2]; a.acts.push(act); return true; }
+  if ((m = t.match(/^if ~ was kicked, it enters with (an?|one|two|three|four|five|six) \+1\/\+1 counters? on it$/))) return l28Flag(a, 'l28KickN', L27_N[m[1]] || cdNum(m[1]) || 1);
+  if ((m = t.match(/^if at least three (white|blue|black|red|green) mana was spent to cast this spell, ~ enters with a \+1\/\+1 counter on it$/))) return l28Flag(a, 'l28Adam', L28_COL[m[1]]);
+  if ((m = t.match(/^this spell costs \{(\d+)\} less to cast for each creature in your party$/))) return l28Flag(a, 'l28PartyLess', +m[1]);
+  if (t === '~ is also a cleric, rogue, warrior, and wizard') return l28Flag(a, 'l28AllParty');
+  if (t === 'when ~ becomes the target of a spell or ability, sacrifice it') return l28Flag(a, 'l28Illusion');
+  if (t === 'you have hexproof') return l28Flag(a, 'l28HexPl');
+  if ((m = t.match(/^if you control two or more other lands, ~ enters tapped$/))) return l28Flag(a, 'l28Slow');
+  if (/^companion — /.test(t)) return l28Flag(a, 'l28Comp');
+  if ((m = t.match(/^when ~ exploits a creature, (.+)$/))) { const ops = PE(m[1]); if (!ops.length || /^counter /.test(m[1])) return false; a.etb.push({ k: 'l28Exploit', ops }); return true; }
+  if ((m = t.match(/^whenever you (?:venture into the dungeon|complete a dungeon), (.+)$/))) { const ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: /complete/.test(t) ? 'l28done' : 'l28venture', who: 'you', ops }); }
+  if ((m = t.match(/^whenever you roll one or more dice, (.+)$/))) { const ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: 'l28roll', who: 'you', ops }); }
+  if ((m = t.match(/^(?:when(?:ever)? ~ (enters or attacks|enters or transforms into ~|enters|attacks)|at the beginning of your (upkeep|end step)), (.*roll a d20\..*§.+)$/))) { const ops = l28Roll(m[3], PE); if (!ops) return false; if (m[2]) { if (m[2] === 'upkeep') a.upkeep.push(...ops); else a.endTrig.push({ ops }); } else { if (/enters/.test(m[1])) a.etb.push(...ops); if (/attacks/.test(m[1])) a.attack.push(...ops); } return true; }
+  return false;
+}
+{ const _el28 = eoeLine; eoeLine = function (a, l, PE) { try { if (l28Line(a, l, PE)) return true; } catch (e) { console.error('l28Line', l, e); } return _el28(a, l, PE); }; }
+function l28Sent(t, PE) {
+  let m;
+  if (t === 'learn') return [{ k: 'l28Learn' }];
+  if (t === 'venture into the dungeon') return [{ k: 'l28Venture' }]; if (t === 'venture into undercity') return [{ k: 'l28Venture', under: true }];
+  if ((m = t.match(/^(.+?)(?:\. |,? then )(learn|venture into the dungeon)$/))) { const r = PE(m[1]); return r.length ? [...r, m[2] === 'learn' ? { k: 'l28Learn' } : { k: 'l28Venture' }] : null; }
+  if (/roll a d20\./.test(t) && /§/.test(t)) return l28Roll(t, PE);
+  if (t === 'it becomes day' || t === 'it becomes night') return [{ k: 'l28DN', v: t.slice(11) }];
+  if (t === "if it's day, it becomes night. otherwise, it becomes day") return [{ k: 'l28DN', v: 'x' }];
+  if ((m = t.match(/^(it|~) connives$/))) return [{ k: 'fxConnive' }];
+  return null;
+}
+{ const _pe28 = parseEffects; parseEffects = function (s) { const r = typeof s === 'string' ? l28Sent(s.replace(/\.$/, '').trim(), x => parseEffects(x)) : null; return r || _pe28.apply(this, arguments); }; }
+XOPS.l28DN = function (op) { l28Set(op.v === 'x' ? (G.l28DN === 'day' ? 'night' : 'day') : op.v); }; XTEXT.l28DN = op => op.v === 'night' ? 'Se hace de noche' : op.v === 'day' ? 'Se hace de día' : 'Cambia de día a noche';
+// things that happen as it enters
+{ const _mv28b = moveCard; moveCard = function (c, to, opts) {
+  const was = c && c.zone; const r = _mv28b.apply(this, arguments);
+  try { if (G && c && c.zone === 'bf' && was !== 'bf') { const a = abOf(D(c)); if (a.l28KickN && (c.kicked || (c.cdEnt && c.cdEnt.kicked))) { addCounters(c, a.l28KickN, 'p1', true); log(`${cn(c)} entra con ${a.l28KickN} contador${a.l28KickN > 1 ? 'es' : ''} +1/+1 (estímulo).`); } if (a.l28Adam && c.l28Cols && c.l28Cols[a.l28Adam] >= 3) { addCounters(c, 1, 'p1', true); log(`${cn(c)} entra con un contador +1/+1 (adamante).`); } if (a.l28Slow && permsOf(c.ctl).filter(x => x !== c && isLand(x)).length >= 2) c.tapped = true; } } catch (e) { console.error(e); }
+  return r;
+}; }
+/* ---------- bots ---------- */
+{ const _bm28 = botMain; botMain = async function (s, phase) {
+  const r = __R(ME, G, await _bm28.apply(this, arguments));
+  try {
+    if (G && !G.over && alive(s) && phase !== 1) {
+      for (const id of G.p[s].gy.slice()) { const c = G.cards[id]; if (!c || c.zone !== 'gy' || G.over) continue; const a = abOf(D(c)); if (a.l28Disturb && solve(s, { generic: a.l28Disturb.generic, pips: a.l28Disturb.pips })) { const bk = backKey(c); if (bk && !(abOf(G.defs[bk]).enchant && !permsOf(s).some(isCreature))) __R(ME, G, await l28Disturb(s, c)); } else if (a.l28Encore && solve(s, { generic: a.l28Encore.generic, pips: a.l28Encore.pips })) l28Encore(s, c); }
+      for (const id of G.p[s].hand.slice()) { const c = G.cards[id]; const q = c && abOf(D(c)).l28Blitz; if (!q || G.over || solve(s, fullCost(c, s)) || !solve(s, { generic: q.generic, pips: q.pips })) continue; pay(s, solve(s, { generic: q.generic, pips: q.pips })); log(`${pn(s)} lanza ${cn(c)} con blitz.`); __R(ME, G, await castSpell(s, c, { free: true })); if (c.zone === 'bf') l28BlitzOn(c); sba(); render(); }
+    }
+  } catch (e) { if (e === ABORT) throw e; console.error(e); }
+  return r;
+}; }
+const l28Tx = (t, ctx) => { const c = l28Src(ctx); return c ? String(t).replace(/~/g, D(c).name) : t; };
+
+/* =====================================================================
+   Tanda 28, part 2: a general grammar for effects («target X …», «X you control …», «that player …»), used only for the sentences
+   that nothing else understands.
+   ===================================================================== */
+const L28_SUB = new Set('advisor aetherborn ally angel antelope ape archer archon artificer assassin assembly-worker atog aurochs avatar barbarian bard basilisk bat bear beast beholder berserker bird boar brushwagg camel carrier cat centaur cephalid chimera citizen cleric cockatrice construct coward crab crocodile cyclops dauthi demigod demon devil dinosaur djinn dog dragon drake dreadnought drone druid dryad dwarf efreet egg elder eldrazi elemental elephant elf elk eye faerie ferret fish flagbearer fox fractal frog fungus gargoyle germ giant gnome goat goblin god golem gorgon griffin hag halfling harpy hellion hippo hippogriff homarid homunculus horror horse human hydra hyena illusion imp incarnation insect jackal jellyfish juggernaut kavu kirin kithkin knight kobold kor kraken lammasu leech leviathan lhurgoyf licid lizard manticore masticore mercenary merfolk minion minotaur mole monger mongoose monk monkey moonfolk mouse mutant myr mystic naga nautilus nephilim nightmare nightstalker ninja noble noggle nomad nymph octopus ogre ooze orc otter ouphe ox oyster pangolin peasant pegasus pest phelddagrif phoenix phyrexian pilot pirate plant praetor processor rabbit raccoon ranger rat rebel rhino rogue samurai saproling satyr scarecrow scout serpent shade shaman shapeshifter shark sheep siren skeleton slith sliver slug snake soldier soltari spawn specter spellshaper sphinx spider spike spirit sponge squid squirrel starfish surrakar survivor tentacle thopter thrull tiefling treefolk trilobite troll turtle unicorn vampire vedalken viashino villain volver wall warlock warrior weird werewolf whale wizard wolf wolverine wombat worm wraith wurm yeti zombie zubera equipment aura vehicle shrine curse food treasure clue blood forest island swamp mountain plains'.split(' '));
+const L28_IRR = { elves: 'elf', wolves: 'wolf', dwarves: 'dwarf', werewolves: 'werewolf', allies: 'ally', faeries: 'faerie', foxes: 'fox', mercenaries: 'mercenary', zombies: 'zombie', plains: 'plains', equipment: 'equipment', harpies: 'harpy', fish: 'fish', merfolk: 'merfolk', kor: 'kor', myr: 'myr', sphinxes: 'sphinx', phoenixes: 'phoenix', treefolk: 'treefolk', eldrazi: 'eldrazi', samurai: 'samurai', nymphs: 'nymph', horses: 'horse', incarnations: 'incarnation', berserkers: 'berserker', oxen: 'ox', mice: 'mouse', moonfolk: 'moonfolk', witches: 'witch', leeches: 'leech', cyclopes: 'cyclops', foods: 'food' };
+const L28_BASE = { creature: c => isCreature(c), artifact: c => isType(c, 'artifact'), enchantment: c => isType(c, 'enchantment'), land: c => isLand(c), planeswalker: c => isPW(c), permanent: () => true, token: c => !!c.token, spacecraft: c => isType(c, 'spacecraft') };
+const l28Sing = w => L28_IRR[w] || (L28_BASE[w] || L28_SUB.has(w) ? w : w.replace(/s$/, ''));
+const L28_ES = { creature: 'criatura', artifact: 'artefacto', enchantment: 'encantamiento', land: 'tierra', planeswalker: 'planeswalker', permanent: 'permanente', token: 'ficha', attacking: 'atacante', blocking: 'bloqueadora', tapped: 'girada', untapped: 'enderezada', nonland: 'que no sea tierra', nontoken: 'que no sea ficha', legendary: 'legendaria' };
+// → { f(c, s, src), txt, pl } of a noun phrase («attacking creature with flying an opponent controls»)
+const L28_NP = new Map();
+function l28NP(str) { if (!L28_NP.has(str)) L28_NP.set(str, l28NP0(str)); return L28_NP.get(str); }
+function l28NP0(str) {
+  let t = str.trim(), m; const fs = []; let other = false;
+  const suf = [
+    [/ (?:that )?(?:an|your) opponents? controls?$/, (c, s) => c.ctl !== s], [/ you don't control$/, (c, s) => c.ctl !== s], [/ you control$/, (c, s) => c.ctl === s], [/ defending player controls$/, (c, s) => c.ctl !== s], [/ you own$/, (c, s) => c.owner === s],
+    [/ with (flying|reach|trample|defender|menace|vigilance|haste|lifelink|deathtouch|first strike|double strike|infect|hexproof|flash)$/, m => c => hasKw(c, m[1])], [/ without (flying|reach|trample|defender)$/, m => c => !hasKw(c, m[1])],
+    [/ with power (\d+) or (less|greater)$/, m => c => m[2] === 'less' ? P(c) <= +m[1] : P(c) >= +m[1]], [/ with toughness (\d+) or (less|greater)$/, m => c => m[2] === 'less' ? T(c) <= +m[1] : T(c) >= +m[1]],
+    [/ with power or toughness (\d+) or less$/, m => c => P(c) <= +m[1] || T(c) <= +m[1]], [/ with mana value (\d+) or (less|greater)$/, m => c => m[2] === 'less' ? (D(c).cmc || 0) <= +m[1] : (D(c).cmc || 0) >= +m[1]], [/ with mana value (\d+)$/, m => c => (D(c).cmc || 0) === +m[1]],
+    [/ with (?:a|one or more) \+1\/\+1 counters? on (?:it|them)$/, c => (c.cnt.p1 || 0) > 0], [/ with (?:a|one or more) -1\/-1 counters? on (?:it|them)$/, c => (c.cnt.m1 || 0) > 0], [/ with a counter on it$/, c => Object.values(c.cnt || {}).some(v => v > 0)],
+    [/ that's (?:attacking|blocking)(?: or blocking)?$/, c => c.atk != null || c.blocking != null], [/ (?:of|that are) all colors$/, c => (D(c).colors || []).length === 5]
+  ];
+  for (let again = true; again;) { again = false; for (const [re, fn] of suf) if ((m = t.match(re))) { const x = m; fs.push(fn.length === 1 && /\(m\)|^m =>/.test(String(fn)) ? fn(x) : fn); t = t.slice(0, m.index); again = true; break; } }
+  const words = t.split(' '); const pre = [];
+  const ADJ = { attacking: c => c.atk != null, blocking: c => c.blocking != null, tapped: c => c.tapped, untapped: c => !c.tapped, nontoken: c => !c.token, nonland: c => !isLand(c), noncreature: c => !isCreature(c), nonartifact: c => !isType(c, 'artifact'), nonenchantment: c => !isType(c, 'enchantment'), nonlegendary: c => !/\blegendary\b/i.test(D(c).type_line || ''), legendary: c => /\blegendary\b/i.test(D(c).type_line || ''), basic: c => /\bbasic\b/i.test(D(c).type_line || ''), nonbasic: c => isLand(c) && !/\bbasic\b/i.test(D(c).type_line || ''), snow: c => /\bsnow\b/i.test(D(c).type_line || ''), colorless: c => !(D(c).colors || []).length, multicolored: c => (D(c).colors || []).length > 1, monocolored: c => (D(c).colors || []).length === 1 };
+  const adj = w => { if (ADJ[w]) return ADJ[w]; if (L28_COL[w]) return c => (D(c).colors || []).includes(L28_COL[w]); if (/^non-?/.test(w)) { const b = w.replace(/^non-?/, ''); if (L28_COL[b]) return c => !(D(c).colors || []).includes(L28_COL[b]); if (L28_SUB.has(b)) return c => !l27Is(c, b); if (L28_BASE[b]) return c => !L28_BASE[b](c); } return null; };
+  while (words.length > 1) { const w = words[0].replace(/,$/, ''); if (w === 'other' || w === 'another') { other = true; words.shift(); continue; } if (w === 'or' && pre.length) { words.shift(); const a = adj(words[0]); if (!a) return null; const b = pre.pop(); pre.push((c, s) => a(c, s) || b(c, s)); words.shift(); continue; } const a = adj(w); if (!a || (words.length === 1)) break; pre.push(a); words.shift(); }
+  const core = words.join(' '); const parts = core.split(/,? or |, /).map(x => x.trim()).filter(Boolean); if (!parts.length) return null; const alts = []; let cre = false;
+  for (const p0 of parts) {
+    const w = p0.split(' ').filter(Boolean); if (!w.length || w.length > 4) return null; const q = [];
+    for (let i = 0; i < w.length; i++) { const z = l28Sing(w[i]); if (L28_BASE[z]) { q.push(L28_BASE[z]); if (z === 'creature') cre = true; } else if (L28_SUB.has(z)) q.push(c => l27Is(c, z)); else { const a = adj(w[i]); if (!a) return null; q.push(a); } }
+    alts.push(c => q.every(f => f(c)));
+  }
+  return { f: (c, s, src) => !!c && c.zone === 'bf' && !(other && src && c.id === src.id) && pre.every(f => f(c, s)) && alts.some(f => f(c)) && fs.every(f => f(c, s)), other, txt: l28Es(str), cre };
+}
+const l28Es = s => s.replace(/\b[a-z]+\b/g, w => L28_ES[l28Sing(w)] || { another: 'otra', other: 'otra', with: 'con', without: 'sin', or: 'o', less: 'menos', greater: 'más', power: 'fuerza', toughness: 'resistencia', flying: 'volar', and: 'y', white: 'blanca', blue: 'azul', black: 'negra', red: 'roja', green: 'verde' }[w] || w).replace('you control', 'que controlas').replace(/(?:an|your) opponents? controls?/, 'de un oponente').replace("you don't control", 'que no controlas').replace('mana value', 'valor de maná');
+/* ---------- amounts ---------- */
+function l28Num(t) { if (t === 'x') return { x: true }; const n = /^\d+$/.test(t) ? +t : L27_N[t] || cdNum(t); return n ? { n } : null; }
+function l28Where(t) { // «where x is …» → { count } | { pow } | …
+  let m; if ((m = t.match(/^the number of (.+?)(?: on the battlefield)?$/))) { if ((m = m[0].match(/^the number of (.+) cards? in your graveyard$/))) return { gy: l28Sing(m[1]) }; if (/cards in your hand$/.test(t)) return { hand: true }; if (/cards in your graveyard$/.test(t)) return { gy: '' }; const np = t.slice(14).replace(/ on the battlefield$/, ''); return l28NP(np) ? { np } : null; }
+  if (t === "~'s power") return { pow: true }; if (t === 'its power') return { ipow: true }; if (/^that (?:creature|spell)'s mana value$/.test(t)) return { lmv: true }; if (t === 'your devotion to black' || /^your devotion to /.test(t)) return { dev: L28_COL[t.split(' ').pop()] }; if (t === 'the number of creatures in your party') return { party: true };
+  if (t === 'the greatest power among creatures you control') return { maxp: true }; return null;
+}
+function l28Amt(q, ctx) {
+  if (!q) return 0; if (q.n != null) return q.n; const s = ctx.seat, src = l28Src(ctx);
+  if (q.x) return ctx.amount || 0; if (q.np) { const np = l28NP(q.np); return permsAll().filter(c => np.f(c, s, src)).length; } if (q.gy != null) return G.p[s].gy.filter(id => !q.gy || isType(G.cards[id], q.gy) || creTypes(D(G.cards[id])).some(z => z.toLowerCase() === q.gy)).length;
+  if (q.hand) return G.p[s].hand.length; if (q.ipow) { const c = ctx.l28C || src; return c ? Math.max(0, P(c)) : 0; } if (q.pow) return src ? Math.max(0, P(src)) : 0; if (q.party) return l28Party(s); if (q.maxp) return Math.max(0, ...permsOf(s).filter(isCreature).map(P)); if (q.dev) return permsOf(s).reduce((a, c) => a + ((D(c).mana_cost || '').match(new RegExp('\\{[^}]*' + q.dev + '[^}]*\\}', 'g')) || []).length, 0);
+  return 0;
+}
+/* ---------- what is done to one permanent ---------- */
+const L28_CTR = /^(\+1\/\+1|-1\/-1|flying|first strike|double strike|deathtouch|lifelink|menace|reach|trample|vigilance|hexproof|indestructible|shield|stun)$/;
+const l28CtrK = k => (k === '+1/+1' ? 'p1' : k === '-1/-1' ? 'm1' : k);
+// verb phrases about «it»: → list of acts, or null. `v` is the text after the subject («gets +1/+1 and gains flying until end of turn»)
+function l28Verb(v) {
+  let m; const t = v.trim(); let q;
+  if ((m = t.match(/^gets? ([+-])(x|\d+)\/([+-])(x|\d+)(?: and gains? (.+?))? until end of turn(?:, where x is (.+))?$/))) { const w = m[6] ? l28Where(m[6]) : null; if (m[6] && !w) return null; const kw = m[5] ? l27KW(m[5]) : []; if (!kw) return null; return [{ a: 'pump', p: m[2] === 'x' ? (w || { x: true }) : { n: +m[2] }, ps: m[1], t: m[4] === 'x' ? (w || { x: true }) : { n: +m[4] }, ts: m[3], kw }]; }
+  if ((m = t.match(/^gets? ([+-]\d+)\/([+-]\d+) until end of turn for each (.+)$/)) && l28NP(m[3])) return [{ a: 'pump', per: { np: m[3] }, p: { n: Math.abs(+m[1]) }, ps: m[1][0], t: { n: Math.abs(+m[2]) }, ts: m[2][0], kw: [] }];
+  if ((m = t.match(/^gains? (.+?) until end of turn$/)) && (q = l27KW(m[1]))) return [{ a: 'pump', p: { n: 0 }, ps: '+', t: { n: 0 }, ts: '+', kw: q }];
+  if (/^gains? (?:your choice of|protection)/.test(t)) return null;
+  if (/^can't block this turn$/.test(t)) return [{ a: 'noblk' }]; if (/^can't attack this turn$/.test(t)) return [{ a: 'noatk' }]; if (/^can't attack or block this turn$/.test(t)) return [{ a: 'noatk' }, { a: 'noblk' }];
+  if (/^can't be blocked this turn$/.test(t)) return [{ a: 'unb' }]; if (/^attacks? this turn if able$/.test(t)) return [{ a: 'must' }]; if (/^must be blocked this turn if able$/.test(t)) return [{ a: 'mustb' }];
+  if (/^doesn't untap during its controller's next untap step$|^don't untap during (?:their controllers?'s?|its controller's) next untap steps?$/.test(t)) return [{ a: 'frz' }];
+  if (/^phases? out$/.test(t)) return null; if (/^deals damage equal to its power to itself$/.test(t)) return [{ a: 'self' }];
+  return null;
+}
+function l28Do(act, c, ctx) {
+  if (!c || !(c.zone === 'bf' || (c.zone === 'gy' && ['hand', 'top', 'bottom', 'exile'].includes(act.a)))) return; const s = ctx.seat, src = l28Src(ctx); ctx = Object.assign({}, ctx, { l28C: c });
+  switch (act.a) {
+    case 'pump': { const k = act.per ? l28Amt(act.per, ctx) : 1; const p = l28Amt(act.p, ctx) * k * (act.ps === '-' ? -1 : 1), t = l28Amt(act.t, ctx) * k * (act.ts === '-' ? -1 : 1); c.tp += p; c.tt += t; if (act.kw.length) c.tkw.push(...act.kw); log(`${cn(c)} ${p || t ? `obtiene ${p >= 0 ? '+' : ''}${p}/${t >= 0 ? '+' : ''}${t}` : ''}${act.kw.length ? `${p || t ? ' y ' : ''}gana ${act.kw.map(x => KW_ES[x] || x).join(' y ')}` : ''} hasta el final del turno.`); break; }
+    case 'noblk': c.x26NoBlkT = G.turnsTaken; log(`${cn(c)} no puede bloquear este turno.`); break;
+    case 'noatk': c.l28NoAtkT = G.turnsTaken; log(`${cn(c)} no puede atacar este turno.`); recomputeMods(); break;
+    case 'unb': c.unblockTurn = G.turnsTaken; log(`${cn(c)} no puede ser bloqueada este turno.`); break;
+    case 'must': c.l27MustT = G.turnsTaken; log(`${cn(c)} tiene que atacar este turno si puede.`); break;
+    case 'mustb': c.l17MustT = G.turnsTaken; log(`${cn(c)} debe ser bloqueada este turno si se puede.`); break;
+    case 'frz': c.frozen = true; log(`${cn(c)} no se endereza en el próximo paso de enderezar de su controlador.`); break;
+    case 'self': { const n = Math.max(0, P(c)); dealDamage(c, n, c); log(`${cn(c)} se hace ${n} de daño.`, 'bad'); break; }
+    case 'destroy': log(`Se destruye ${cn(c)}.`, 'bad'); destroy(c); break;
+    case 'exile': log(`Se exilia ${cn(c)}.`, 'bad'); moveCard(c, 'exile'); break;
+    case 'sac': log(`${pn(c.ctl)} sacrifica ${cn(c)}.`); sacrifice(c); break;
+    case 'tap': if (!c.tapped) { tapPerm(c); log(`${cn(c)} se gira.`); } break;
+    case 'untap': if (c.tapped) { c.tapped = false; log(`${cn(c)} se endereza.`); } break;
+    case 'taptog': if (c.tapped) { c.tapped = false; log(`${cn(c)} se endereza.`); } else { tapPerm(c); log(`${cn(c)} se gira.`); } break;
+    case 'hand': log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); moveCard(c, 'hand'); break;
+    case 'top': log(`${cn(c)} va encima de la biblioteca de ${pn(c.owner)}.`); moveCard(c, 'lib', { pos: 'top' }); break;
+    case 'bottom': log(`${cn(c)} va al fondo de la biblioteca de ${pn(c.owner)}.`); moveCard(c, 'lib', { pos: 'bottom' }); break;
+    case 'ctr': { const n = l28Amt(act.n, ctx); if (n > 0) { addCounters(c, n, act.kind, true); log(`${cn(c)} recibe ${n === 1 ? 'un contador' : n + ' contadores'} ${ctrName(act.kind)}.`); recomputeMods(); } break; }
+    case 'dmg': { const n = l28Amt(act.n, ctx); if (n > 0) { if (isPW(c) && !isCreature(c)) applyOp({ k: 'dmg', n, f: 'any target' }, ctx, c); else { dealDamage(c, n, src); log(`${src ? cn(src) : 'El efecto'} hace ${n} de daño a ${cn(c)}.`, 'bad'); } } break; }
+    case 'steal': if (act.eot) { const was = c.ctl; if (was !== s) applyOp({ k: 'x26TempCtl' }, ctx, c); else c.tapped = false; } else { c.ctl = s; c.sick = true; log(`${pn(s)} gana el control de ${cn(c)}.`); if (act.untap) c.tapped = false; recomputeMods(); } break;
+    case 'dbl': c.tp += Math.max(0, P(c)); if (act.t) c.tt += Math.max(0, T(c)); log(`Se duplica la fuerza${act.t ? ' y la resistencia' : ''} de ${cn(c)}.`); break;
+    case 'give': { const o = act.o; c.ctl = o != null ? o : oppsOf(s)[0]; c.sick = true; log(`${pn(c.ctl)} gana el control de ${cn(c)}.`); recomputeMods(); break; }
+    case 'pow': { const n = Math.max(0, P(c)); const t = act.tg; if (t) applyOp({ k: 'dmg', n, f: 'any target' }, Object.assign({}, ctx, { src: c }), t); break; }
+    case 'owner': break;
+  }
+}
+{ const _rm28b = recomputeMods; recomputeMods = function () { _rm28b.apply(this, arguments); try { if (G) for (const id of G.bf) { const c = G.cards[id]; if (c && c.l28NoAtkT === G.turnsTaken) (c.mods ||= newMods()).cantAtk = true; } } catch (e) { console.error(e); } }; }
+const L28_GOOD = a => (a.a === 'pump' ? (a.ps !== '-' && a.ts !== '-') : ['unb', 'mustb', 'untap', 'dbl'].includes(a.a) || (a.a === 'ctr' && !['m1', 'stun'].includes(a.kind)));
+const l28ActTxt = a => ({ pump: () => `${a.ps}${a.p.n != null ? a.p.n : 'X'}/${a.ts}${a.t.n != null ? a.t.n : 'X'}${a.kw.length ? ' y ' + a.kw.map(x => KW_ES[x] || x).join(' y ') : ''}`, noblk: () => 'no puede bloquear', noatk: () => 'no puede atacar', unb: () => 'no puede ser bloqueada', must: () => 'ataca si puede', mustb: () => 'debe ser bloqueada', frz: () => 'no se endereza', self: () => 'se hace daño igual a su fuerza', destroy: () => 'destruir', exile: () => 'exiliar', sac: () => 'sacrificar', tap: () => 'girar', untap: () => 'enderezar', taptog: () => 'girar o enderezar', hand: () => 'a la mano', top: () => 'encima de la biblioteca', bottom: () => 'al fondo de la biblioteca', ctr: () => `${a.n.n != null ? a.n.n : 'X'} contador ${ctrName(a.kind)}`, dmg: () => `${a.n.n != null ? a.n.n : 'X'} de daño`, steal: () => 'ganar el control', dbl: () => 'duplicar su fuerza', give: () => 'dar el control', pow: () => 'daño igual a su fuerza' }[a.a] || (() => a.a))();
+/* ---------- operations ---------- */
+EOE_TGT.l28T = {
+  valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && !l27Hexp(c, ctx.seat) && !(op.excl && op.excl.has(c.id)) && l28NP(op.np).f(c, ctx.seat, l28Src(ctx))); },
+  target: (op, ctx) => { const s = ctx.seat, good = op.acts.every(L28_GOOD), src = l28Src(ctx); const np = l28NP(op.np); const l = permsAll().filter(c => !l27Hexp(c, s) && !(op.excl && op.excl.has(c.id)) && np.f(c, s, src) && (good ? c.ctl === s : c.ctl !== s)); return bestBy(l, c => value(c) + (good && c.atk != null ? 4 : 0) + (op.acts[0].a === 'dmg' ? (toughLeft(c) <= l28Amt(op.acts[0].n, ctx) ? 5 : -6) : 0) - (op.acts[0].a === 'untap' && !c.tapped ? 50 : 0) - (op.acts[0].a === 'tap' && c.tapped ? 50 : 0)) || null; }
+};
+XOPS.l28T = function (op, ctx, t) { if (!t || t.zone !== 'bf') return; ctx.l28Last = [t]; for (const a of op.acts) l28Do(a, t, ctx); };
+XTEXT.l28T = op => `${l28NP(op.np).txt}: ${op.acts.map(l28ActTxt).join(', ')}`;
+// several targets
+XOPS.l28TN = function (op, ctx) { const got = [], excl = new Set(); const n = op.n === 'x' ? ctx.amount || 0 : op.n; for (let i = 0; i < n; i++) { const t = EOE_TGT.l28T.target(Object.assign({}, op, { excl }), ctx); if (!t) break; excl.add(t.id); got.push(t); } ctx.l28Last = got; for (const t of got) for (const a of op.acts) l28Do(a, t, ctx); };
+const l28PickN = async (op, pr) => { const got = [], excl = new Set(); const n = op.n === 'x' ? pr.ctx.amount || 0 : op.n; for (let i = 0; i < n; i++) { const t = __R(ME, G, await pickTarget({ k: 'l28T', np: op.np, acts: op.acts, excl }, pr.ctx, `${pr.title}: ${XTEXT.l28T(op)} — objetivo ${i + 1} de ${n}${op.upTo || i ? ' (Esc para terminar)' : ''}`)); if (!t || !t.card) break; excl.add(t.card.id); got.push(t.card); } return got; };
+XPROMPT.l28TN = async function (op, pr) { const got = __R(ME, G, await l28PickN(op, pr)); pr.ctx.l28Last = got; for (const t of got) for (const a of op.acts) l28Do(a, t, pr.ctx); };
+L26_PRE.l28TN = async (op, pr) => { __R(ME, G, await l28PickN(op, pr)); };
+XTEXT.l28TN = op => `${op.upTo ? 'Hasta ' : ''}${op.n === 'x' ? 'X' : op.n}: ${XTEXT.l28T(op)}`;
+// everything that matches
+XOPS.l28M = function (op, ctx) { const s = ctx.seat, src = l28Src(ctx), np = l28NP(op.np); const l = permsAll().filter(c => np.f(c, s, src)); const keep = G.log; void keep; for (const c of l) for (const a of op.acts) l28Do(a, c, ctx); if (op.players) { const n = l28Amt(op.acts[0].n, ctx); for (const o of op.players === 'opp' ? oppsOf(s).filter(alive) : aliveSeats()) if (n > 0) damagePlayer(o, n, src); } };
+XTEXT.l28M = op => `${l28NP(op.np).txt} (todas): ${op.acts.map(l28ActTxt).join(', ')}`;
+// «that creature», «those creatures» of the previous sentence
+XOPS.l28It = function (op, ctx) { for (const c of ctx.l28Last || (ctx.lastTgt != null && G.cards[ctx.lastTgt] ? [G.cards[ctx.lastTgt]] : [])) for (const a of op.acts) l28Do(a, c, ctx); };
+XTEXT.l28It = op => op.acts.map(l28ActTxt).join(', ');
+// players
+EOE_TGT.l28P = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl) && !(op.opp && x.pl === ctx.seat) && !l28HexP(x.pl, ctx.seat)), target: (op, ctx) => { if (op.good) return { pl: ctx.seat }; const o = weakestOpp(ctx.seat); return o == null ? null : { pl: o }; } };
+function l28PlDo(op, o, ctx) {
+  const n = op.q ? l28Amt(op.q, ctx) : 0; if (o == null || !alive(o)) return;
+  switch (op.a) {
+    case 'gain': gainLife(o, n); log(`${pn(o)} gana ${n} vida${n === 1 ? '' : 's'}.`); break;
+    case 'lose': loseLife(o, n); log(`${pn(o)} pierde ${n} vida${n === 1 ? '' : 's'}.`, 'bad'); break;
+    case 'half': { const k = Math.ceil(Math.max(0, G.p[o].life) / 2); loseLife(o, k); log(`${pn(o)} pierde la mitad de sus vidas (${k}).`, 'bad'); break; }
+    case 'draw': drawCards(o, n); log(`${pn(o)} roba ${n} carta${n === 1 ? '' : 's'}.`); break;
+    case 'mill': { const m = millCards(o, n); if (m.length) log(`${pn(o)} muele ${m.length}: ${m.map(cn).join(', ')}.`); break; }
+    case 'disc': chGo('eachDiscard', ctx.seat, { who: 'one', o, n: op.all ? G.p[o].hand.length : n, random: !!op.random }, ctx); break;
+    case 'sac': chGo('l28Sac', ctx.seat, { o, np: op.np, n: n || 1 }, ctx); break;
+    case 'poison': G.p[o].poison = (G.p[o].poison || 0) + n; log(`${pn(o)} recibe ${n} contador${n === 1 ? '' : 'es'} de veneno.`, 'bad'); sba(); break;
+    case 'dmg': damagePlayer(o, n, l28Src(ctx)); log(`${n} de daño a ${pn(o)}.`, 'bad'); break;
+    case 'tok': applyOp({ k: op.tok, n: n || 1 }, Object.assign({}, ctx, { seat: o }), null); break;
+  }
+}
+CHGEN.l28Sac = function* (s, op, ctx) { const o = op.o; const np = l28NP(op.np); for (let i = 0; i < op.n; i++) { const l = permsOf(o).filter(c => np.f(c, o, null)); if (!l.length) break; const c = l.length === 1 ? l[0] : (yield { t: 'pick', o, list: l, title: `${chTitle(ctx, 'Sacrificar')}: elige qué sacrificas`, ai: q => l27Cheap(q, 1)[0] }) || l[0]; log(`${pn(o)} sacrifica ${cn(c)}.`, 'bad'); sacrifice(c); } };
+CHWHO.l28Sac = (s, op) => permsOf(op.o).filter(c => l28NP(op.np).f(c, op.o, null)).length > op.n ? [op.o] : [];
+XOPS.l28P = function (op, ctx, t) { if (t && t.pl != null) l28PlDo(op, t.pl, ctx); };
+XOPS.l28PA = function (op, ctx) { const s = ctx.seat; const l = op.who === 'that' ? (ctx.that != null ? [ctx.that] : []) : op.who === 'opps' ? oppsOf(s).filter(alive) : op.who === 'each' ? aliveSeats() : [s]; for (const o of apnapOrder(l)) l28PlDo(op, o, ctx); };
+const l28PTxt = op => ({ gain: 'gana vidas', lose: 'pierde vidas', half: 'pierde la mitad de sus vidas', draw: 'roba', mill: 'muele', disc: 'descarta', sac: 'sacrifica', poison: 'veneno', dmg: 'recibe daño', tok: 'crea fichas' }[op.a] + (op.q && op.q.n != null ? ` (${op.q.n})` : op.q ? ' (X)' : ''));
+XTEXT.l28P = op => `Jugador objetivo: ${l28PTxt(op)}`; XTEXT.l28PA = op => `${{ that: 'Ese jugador', opps: 'Cada oponente', each: 'Cada jugador', you: 'Tú' }[op.who]}: ${l28PTxt(op)}`;
+function l28Pl(v) { // what a player does
+  let m, q;
+  if ((m = v.match(/^gains? (x|\w+) life$/)) && (q = l28Num(m[1]))) return { a: 'gain', q, good: true }; if ((m = v.match(/^gains? life equal to (.+)$/)) && (q = l28Where(m[1]))) return { a: 'gain', q, good: true };
+  if ((m = v.match(/^loses? (x|\w+) life(?:, where x is (.+))?$/))) { q = m[2] ? l28Where(m[2]) : l28Num(m[1]); return q ? { a: 'lose', q } : null; } if ((m = v.match(/^loses? life equal to (.+)$/)) && (q = l28Where(m[1]))) return { a: 'lose', q };
+  if (/^loses? half (?:their|your) life, rounded up$/.test(v)) return { a: 'half' };
+  if ((m = v.match(/^draws? (x|\w+) cards?$/)) && (q = l28Num(m[1]))) return { a: 'draw', q, good: true }; if (/^draws? an additional card$/.test(v)) return { a: 'draw', q: { n: 1 }, good: true };
+  if ((m = v.match(/^mills? (x|\w+) cards?$/)) && (q = l28Num(m[1]))) return { a: 'mill', q };
+  if (/^discards? (?:their|your) hand$/.test(v)) return { a: 'disc', all: true }; if ((m = v.match(/^discards? (x|\w+) cards?( at random)?$/)) && (q = l28Num(m[1]))) return { a: 'disc', q, random: !!m[2] };
+  if ((m = v.match(/^sacrifices? (an?|another|two|three) (.+)$/)) && l28NP(m[2]) && !/ unless | or | if /.test(m[2])) return { a: 'sac', np: m[2], q: { n: L27_N[m[1]] || 1 } };
+  if ((m = v.match(/^gets? (an?|\w+) poison counters?$/)) && (q = l28Num(m[1]))) return { a: 'poison', q };
+  if ((m = v.match(/^creates? (an?|x|\w+) (treasure|food|clue|blood) tokens?$/)) && (q = l28Num(m[1])) && m[2] === 'treasure') return { a: 'tok', tok: 'treasure', q, good: true };
+  return null;
+}
+/* ---------- the grammar ---------- */
+function l28One(t, first) {
+  let m, q, v; const NUM = '(?:up to (one|two|three|four|x) (?:other )?|(two|three|x) (?:other )?)?';
+  const tgt = (n, np0, acts) => { let np = np0.replace(/^(?:another|other) /, 'another '); if (/ other $/.test(n || '')) np = 'another ' + np; if (!l28NP(np)) return null; const k = n ? (n === 'x' ? 'x' : L27_N[n]) : 1; return k === 1 ? [{ k: 'l28T', np, acts }] : [{ k: 'l28TN', np, acts, n: k, upTo: true }]; };
+  const VERB = { destroy: 'destroy', exile: 'exile', tap: 'tap', untap: 'untap', 'tap or untap': 'taptog', 'you may tap or untap': 'taptog', 'you may untap': 'untap', 'you may tap': 'tap' };
+  // destroy / exile / tap / untap target …
+  if ((m = t.match(new RegExp(`^(destroy|exile|tap|untap|(?:you may )?tap or untap|you may untap|you may tap) ${NUM}(another )?target (.+)$`))) && !/ and |, then|\. /.test(m[5])) { const np = (m[4] || '') + m[5].replace(/^(\w+)s\b/, (x, w) => (L28_BASE[w] || L28_SUB.has(l28Sing(x)) ? l28Sing(x) : x)); return tgt(m[2] || m[3], np, [{ a: VERB[m[1]] }]); }
+  if ((m = t.match(new RegExp(`^return ${NUM}(another )?target (.+?) to (?:its|their) owner(?:'s|s') hands?$`)))) return tgt(m[1] || m[2], (m[3] || '') + m[4], [{ a: 'hand' }]);
+  if ((m = t.match(/^put (another )?target (.+?) on (?:the )?(top|bottom) of its owner's library$/))) return tgt(null, (m[1] || '') + m[2], [{ a: m[3] }]);
+  if ((m = t.match(/^(?:you may )?put (an?|one|two|three|four|x) ([a-z0-9+\/ -]+?) counters? on (?:each of )?(?:up to (one|two|three) )?(another |other )?target (.+?)(?:, where x is (.+))?$/)) && L28_CTR.test(m[2])) { q = m[6] ? l28Where(m[6]) : l28Num(m[1]); return q ? tgt(m[3], (m[4] ? 'another ' : '') + m[5].replace(/^creatures\b/, 'creature'), [{ a: 'ctr', kind: l28CtrK(m[2]), n: q }]) : null; }
+  if ((m = t.match(/^(?:~|it) deals (x|\d+) damage to (?:each of )?(?:up to (one|two|three|x) )?(another |other )?target (.+?)(?:, where x is (.+))?$/)) && !/player|opponent|any target/.test(m[4])) { q = m[5] ? l28Where(m[5]) : l28Num(m[1]); return q ? tgt(m[2], (m[3] ? 'another ' : '') + m[4], [{ a: 'dmg', n: q }]) : null; }
+  if ((m = t.match(/^~ deals damage to target (.+?) equal to (.+)$/)) && !/player|opponent/.test(m[1]) && (q = l28Where(m[2]))) return tgt(null, m[1], [{ a: 'dmg', n: q }]);
+  if ((m = t.match(/^gain control of target (.+?)( until end of turn)?(?:\. untap (?:it|that (?:creature|permanent|artifact))(?:\. it gains haste until end of turn)?)?$/)) && l28NP(m[1])) return tgt(null, m[1], [{ a: 'steal', eot: !!m[2], untap: /untap/.test(t) }]);
+  if ((m = t.match(/^double target (.+?)'s power( and toughness)? until end of turn$/))) return tgt(null, m[1], [{ a: 'dbl', t: !!m[2] }]);
+  if ((m = t.match(new RegExp(`^${NUM}(another )?target (.+?) ((?:each )?(?:gets?|gains?|can't|attacks?|must|doesn't|don't) .+)$`))) && (v = l28Verb(m[5].replace(/^each /, '')))) return tgt(m[1] || m[2], (m[3] || '') + m[4], v);
+  // players
+  if ((m = t.match(/^target (player|opponent) (.+)$/)) && (v = l28Pl(m[2]))) return [Object.assign({ k: 'l28P', opp: m[1] === 'opponent' }, v)];
+  if ((m = t.match(/^(that player|each opponent|each player|you|they) (.+)$/)) && (v = l28Pl(m[2])) && !(m[1] === 'you' && ['gain', 'draw'].includes(v.a) && v.q.n != null)) return [Object.assign({ k: 'l28PA', who: { 'that player': 'that', they: 'that', 'each opponent': 'opps', 'each player': 'each', you: 'you' }[m[1]] }, v)];
+  if ((m = t.match(/^~ deals (x|\d+) damage to (that player|each opponent|each player|you)$/)) && (q = l28Num(m[1]))) return [{ k: 'l28PA', who: { 'that player': 'that', 'each opponent': 'opps', 'each player': 'each', you: 'you' }[m[2]], a: 'dmg', q }];
+  // everything
+  if ((m = t.match(/^(destroy|exile|tap|untap) (?:all|each) (.+)$/)) && l28NP(m[2]) && !/ and /.test(m[2])) return [{ k: 'l28M', np: m[2], acts: [{ a: m[1] }] }];
+  if ((m = t.match(/^return (?:all|each) (.+?) to (?:its|their) owner(?:'s|s') hands?$/)) && l28NP(m[1])) return [{ k: 'l28M', np: m[1], acts: [{ a: 'hand' }] }];
+  if ((m = t.match(/^put (an?|two|x) ([a-z0-9+\/ -]+?) counters? on each (?:of the )?(.+)$/)) && L28_CTR.test(m[2]) && l28NP(m[3]) && (q = l28Num(m[1]))) return [{ k: 'l28M', np: m[3], acts: [{ a: 'ctr', kind: l28CtrK(m[2]), n: q }] }];
+  if ((m = t.match(/^~ deals (x|\d+) damage to each (.+?)(?: and each (player|opponent|other player))?$/)) && l28NP(m[2]) && (q = l28Num(m[1]))) return [{ k: 'l28M', np: m[2], acts: [{ a: 'dmg', n: q }], players: m[3] ? (m[3] === 'player' ? 'all' : 'opp') : null }];
+  if ((m = t.match(/^(?:each |all )?(.+?) ((?:gets?|gains?|can't) .+)$/)) && !/^(?:target|it|that|you|he|she|they|this|~|enchanted|equipped)\b/.test(m[1]) && l28NP(m[1]) && (v = l28Verb(m[2]))) return [{ k: 'l28M', np: m[1], acts: v }];
+  // «that creature» of the sentence before
+  if (!first) {
+    if ((m = t.match(/^(?:that (?:creature|permanent|artifact|land|planeswalker)|those (?:creatures|permanents)|it|they) (.+)$/)) && (v = l28Verb(m[1]))) return [{ k: 'l28It', acts: v }];
+    if ((m = t.match(/^(untap|tap|destroy|exile) (?:it|that creature|that permanent|those creatures|them)$/))) return [{ k: 'l28It', acts: [{ a: m[1] }] }];
+    if ((m = t.match(/^put (an?|two|three) ([a-z0-9+\/ -]+?) counters? on (?:it|that creature|each of them)$/)) && L28_CTR.test(m[2]) && (q = l28Num(m[1]))) return [{ k: 'l28It', acts: [{ a: 'ctr', kind: l28CtrK(m[2]), n: q }] }];
+  }
+  return null;
+}
+let L28_IN = 0;
+function l28Gram(s, PE) {
+  const t = s.replace(/\.$/, '').trim(); if (!t || t.length > 260 || /["•§]/.test(t)) return null; const out = []; const ci = t.match(/^if ([^,.]+), ([^.]+)$/); if (ci && !/instead|would|can't|kicked/.test(t)) { const cd = cdCond(ci[1]); if (!cd) return null; let q = l28Gram(ci[2], PE); if (!q || !q.length) q = PE(ci[2]); return q && q.length && q.every(o => !o.cnd) ? q.map(o => Object.assign({}, o, { cnd: cd })) : null; } const parts = t.split(/\. /);
+  for (let i = 0; i < parts.length; i++) {
+    let p = parts[i].replace(/^then /, '').trim(); let r = l28One(p, i === 0);
+    if (!r && (i > 0 || parts.length > 1)) { if (/\b(?:it|that creature|those creatures|that permanent|instead|this way|other target|and up to)\b/.test(p)) return null; r = PE(p); if (!r || !r.length) return null; }
+    if (!r) { const q = p.split(/,? then | and (?=you |scry|draw|create|put |untap |tap |destroy |exile )/); if (q.length < 2 || q.length > 3) return null; r = []; for (let j = 0; j < q.length; j++) { const z = q[j].trim(); const x = l28One(z, i === 0 && j === 0) || (/\b(?:it|that creature|those)\b/.test(z) ? null : PE(z)); if (!x || !x.length) return null; r.push(...x); } }
+    out.push(...r);
+  }
+  return out.length ? out : null;
+}
+{ const _pe28b = parseEffects; parseEffects = function (s) {
+  const r = _pe28b.apply(this, arguments); if (typeof s !== 'string' || (r && r.length) || L28_IN > 2) return r;
+  L28_IN++; try { const g = l28Gram(s, x => _pe28b.call(this, x)); return g || r; } catch (e) { console.error('l28Gram', s, e); return r; } finally { L28_IN--; }
+}; }
+
+/* =====================================================================
+   Tanda 28, part 3: mutate (CR 702.140, 730), «it» in triggers, «enchanted/equipped creature …», protection from a colour of your
+   choice, static lines and other common sentences.
+   ===================================================================== */
+/* ---------- mutate ---------- */
+const l28MutOk = (c, s) => !!c && c.zone === 'bf' && isCreature(c) && c.owner === s && !l27Is(c, 'human');
+EOE_TGT.l28MutT = { valid: (op, ctx, x) => !!(x && l28MutOk(x.card, ctx.seat) && !l27Hexp(x.card, ctx.seat)), target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => l28MutOk(c, ctx.seat)), value) || null };
+XTEXT.l28MutT = () => 'Mutar sobre una criatura tuya que no sea Humano';
+{ const _up28c = userPlay; userPlay = async function (c) {
+  let set = false;
+  try {
+    const q = G && c && c.zone === 'hand' && !UI.busy && !UI.mullStage && G.defs[c.n] ? abOf(D(c)).l28Mutate : null;
+    if (q && permsOf(ME).some(x => l28MutOk(x, ME))) {
+      const i = __R(ME, G, await askChoice(`${D(c).name}: ¿cómo lo lanzas?`, [`Normal ${D(c).mana_cost}`, `Mutar ${q.text}`, 'Cancelar'])); if (i == null || +i === 2) return;
+      if (+i === 1) { const t = __R(ME, G, await pickTarget({ k: 'l28MutT' }, { seat: ME, src: c }, `${D(c).name}: elige la criatura con la que muta`)); if (!t || !t.card) return; const j = __R(ME, G, await askChoice(`${D(c).name}: ¿encima o debajo de ${D(t.card).name}?`, [`Encima (será ${D(c).name} con todas las habilidades)`, `Debajo (seguirá siendo ${D(t.card).name} con todas las habilidades)`])); c.l28Alt = q; c.l28Mut = { id: t.card.id, over: +j !== 1 }; set = true; }
+    }
+  } catch (e) { if (e === ABORT) throw e; console.error(e); }
+  try { return __R(ME, G, await _up28c.apply(this, arguments)); } finally { if (set) { c.l28Alt = null; if (c.zone !== 'stack') c.l28Mut = null; } }
+}; }
+function l28MutKey(keys) {
+  const key = keys[0] + ' §mut ' + keys.slice(1).join(' + '); if (G.defs[key]) return key; const ds = keys.map(k => G.defs[k]);
+  const txt = ds.map(d => { const n = d.name.split(' // ')[0]; return String(d.oracle_text || '').split(n).join('this creature').split(n.split(',')[0]).join('this creature'); }).filter(Boolean).join('\n');
+  G.defs[key] = Object.assign({}, ds[0], { oracle_text: txt, kw: [...new Set(ds.flatMap(d => d.kw || []))] }); return key;
+}
+function l28Merge(host, c, over) {
+  host.l28Comps ||= [{ id: null, key: host.front || host.n }]; const me = { id: c.id, key: c.n }; if (over) host.l28Comps.unshift(me); else host.l28Comps.push(me);
+  host.front = host.l28Comps.find(q => q.id == null).key; host.n = l28MutKey(host.l28Comps.map(q => q.key)); c.zone = 'merged'; recomputeMods(); sba();
+  log(`${esc(G.defs[c.n].name)} muta con ${cn(host)}.`, 't'); const on = AB(host).l28OnMut; if (on && on.length) trigger(host, on);
+}
+{ const _rs28 = resolveSpell; resolveSpell = function (s, c) {
+  const q = c && c.l28Mut; if (q) { c.l28Mut = null; const h = G.cards[q.id]; if (l28MutOk(h, s)) { c.xVal = 0; c.kicked = false; l28Merge(h, c, q.over); return; } log('El objetivo de mutar ya no es válido: entra como una criatura normal.'); }
+  return _rs28.apply(this, arguments);
+}; }
+{ const _mv28c = moveCard; moveCard = function (c, to, opts) {
+  const comps = c && c.zone === 'bf' && to !== 'bf' ? c.l28Comps : null; if (comps) c.l28Comps = null; const r = _mv28c.apply(this, arguments);
+  try { if (comps && c.zone !== 'bf') for (const q of comps) { const x = q.id != null && G.cards[q.id]; if (!x || x.zone !== 'merged') continue; x.zone = null; x.n = q.key; putZone(x, c.token && !['gy', 'exile', 'hand', 'lib'].includes(c.zone) ? to : (c.zone && G.p[x.owner][c.zone] ? c.zone : to), (opts || {}).pos); } } catch (e) { console.error(e); }
+  return r;
+}; }
+/* ---------- «it» and other subjects ---------- */
+let L28_ITP = false; // the line being read is «whenever another creature …»: «it» is that creature
+const l28Subj = { self: ctx => l28Src(ctx), att: ctx => { const c = l28Src(ctx); return c && c.att != null ? G.cards[c.att] : c && c.lastAtt != null ? G.cards[c.lastAtt] : null; }, ent: ctx => (ctx.fxInfo && ctx.fxInfo.c) || ctx.entered || null };
+XOPS.l28S = function (op, ctx) { const c = l28Subj[op.on](ctx); if (!c) return; ctx.l28Last = [c]; for (const a of op.acts) l28Do(a, c, ctx); };
+XTEXT.l28S = op => `${{ self: 'Esta carta', att: 'La criatura encantada o equipada', ent: 'Esa criatura' }[op.on]}: ${op.acts.map(l28ActTxt).join(', ')}`;
+function l28Subject(t, itp) {
+  let m, v, q; const on = x => (/^~$/.test(x) ? 'self' : /^(?:enchanted|equipped) /.test(x) ? 'att' : itp === 'att' ? 'att' : itp ? 'ent' : null); const S = '(~|(?:enchanted|equipped) (?:creature|permanent|artifact|land)|it|that creature|that permanent)';
+  if ((m = t.match(new RegExp(`^${S} ((?:gets?|gains?|can't|attacks?|must|doesn't) .+)$`))) && on(m[1]) && (v = l28Verb(m[2]))) return [{ k: 'l28S', on: on(m[1]), acts: v }];
+  if ((m = t.match(new RegExp(`^(destroy|exile|tap|untap|sacrifice) ${S}$`))) && on(m[2]) && !(m[1] === 'exile' && m[2] === '~')) return [{ k: 'l28S', on: on(m[2]), acts: [{ a: m[1] === 'sacrifice' ? 'sac' : m[1] }] }];
+  if ((m = t.match(new RegExp(`^put (an?|two|three|four|x) ([a-z0-9+/ -]+?) counters? on ${S}(?:, where x is (.+))?$`))) && on(m[3]) && L28_CTR.test(m[2])) { q = m[4] ? l28Where(m[4]) : l28Num(m[1]); return q ? [{ k: 'l28S', on: on(m[3]), acts: [{ a: 'ctr', kind: l28CtrK(m[2]), n: q }] }] : null; }
+  if ((m = t.match(new RegExp(`^put ${S} on (?:the )?(top|bottom) of its owner's library$`))) && on(m[1])) return [{ k: 'l28S', on: on(m[1]), acts: [{ a: m[2] }] }];
+  if ((m = t.match(new RegExp(`^return ${S} to its owner's hand$`))) && on(m[1])) return [{ k: 'l28S', on: on(m[1]), acts: [{ a: 'hand' }] }];
+  if ((m = t.match(new RegExp(`^double ${S.replace('~', "~")}'s power( and toughness)? until end of turn$`))) && on(m[1])) return [{ k: 'l28S', on: on(m[1]), acts: [{ a: 'dbl', t: !!m[2] }] }];
+  if ((m = t.match(/^(?:its|that (?:creature|permanent|land|spell)'s) controller (.+)$/)) && itp && (v = l28Pl(m[1]))) return [Object.assign({ k: 'l28PC' }, v)];
+  if ((m = t.match(/^you gain life equal to (?:its|that creature's) (power|toughness)$/)) && itp) return [{ k: 'l28EntGain', by: m[1] }];
+  return null;
+}
+XOPS.l28PC = function (op, ctx) { const c = l28Subj.ent(ctx); const i = ctx.fxInfo; const o = c ? (i && i.ctl != null ? i.ctl : c.ctl) : null; if (o != null) l28PlDo(op, o, ctx); }; XTEXT.l28PC = op => `Su controlador: ${l28PTxt(op)}`;
+XOPS.l28EntGain = function (op, ctx) { const c = l28Subj.ent(ctx); if (!c) return; const n = Math.max(0, c.zone === 'bf' ? (op.by === 'power' ? P(c) : T(c)) : (op.by === 'power' ? (c.lastP != null ? c.lastP : basePT(D(c).power)) : basePT(D(c).toughness)) || 0); if (n) applyOp({ k: 'gain', n }, ctx, null); }; XTEXT.l28EntGain = op => `Ganar vidas igual a su ${op.by === 'power' ? 'fuerza' : 'resistencia'}`;
+{ const _one28 = l28One; l28One = function (t, first) { return _one28.apply(this, arguments) || l28Subject(t, first && L28_ITP) || l28Misc(t); }; }
+/* ---------- protection from the colour of your choice ---------- */
+EOE_TGT.l28Prot = { valid: (op, ctx, x) => EOE_TGT.l28T.valid(op, ctx, x), target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => l28NP(op.np).f(c, ctx.seat, l28Src(ctx))), value) || null };
+const L28_CN = [['W', 'Blanco'], ['U', 'Azul'], ['B', 'Negro'], ['R', 'Rojo'], ['G', 'Verde']];
+const l28ProtOn = (c, k) => { c.l28Prot = { t: G.turnsTaken, k }; log(`${cn(c)} gana protección contra ${L28_CN.find(q => q[0] === k)[1].toLowerCase()} hasta el final del turno.`); };
+XOPS.l28Prot = function (op, ctx, t) { if (t && t.zone === 'bf') l28ProtOn(t, 'B'); }; XTEXT.l28Prot = () => 'Protección contra el color que elijas';
+XPROMPT_T.l28Prot = async function (op, pr, t) { if (!t || t.zone !== 'bf') return; const i = __R(ME, G, await askChoice(`${pr.title}: protección contra…`, L28_CN.map(q => q[1]))); l28ProtOn(t, L28_CN[i != null && +i >= 0 ? +i : 0][0]); };
+{ const _pf28 = l15ProtFrom; l15ProtFrom = function (c, src) { try { if (c && src && c.l28Prot && c.l28Prot.t === G.turnsTaken && c.zone === 'bf' && (D(src).colors || []).includes(c.l28Prot.k)) return true; } catch (e) { console.error(e); } return _pf28.apply(this, arguments); }; }
+/* ---------- other sentences ---------- */
+function l28Misc(t) {
+  let m;
+  if ((m = t.match(/^target (.+?) gains protection from the color of your choice until end of turn$/)) && l28NP(m[1])) return [{ k: 'l28Prot', np: m[1], acts: [{ a: 'pump', p: { n: 0 }, ps: '+', t: { n: 0 }, ts: '+', kw: [] }] }];
+  if (/^(?:you may )?transform ~$/.test(t)) return [{ k: 'l28Tf', may: /may/.test(t) }];
+  if (t === 'you win the game') return [{ k: 'fxWin' }];
+  if ((m = t.match(/^create (a|two|three|that many) blood tokens?$/))) return [{ k: 'l28Blood', n: m[1] === 'that many' ? 'amt' : L27_N[m[1]] }];
+  if (/^~ can attack this turn as though it didn't have defender$|^~ loses defender until end of turn$/.test(t)) return [{ k: 'l28NoDef' }];
+  if ((m = t.match(/^regenerate (~|target .+)$/))) return m[1] === '~' ? null : l28NP(m[1].slice(7)) ? [{ k: 'l28Regen', np: m[1].slice(7), acts: [{ a: 'untap' }] }] : null;
+  if (t === "target opponent sacrifices a creature with flying") return null;
+  if (t === 'exile any number of target spells') return null;
+  if ((m = t.match(/^look at target (?:player|opponent)'s hand$/))) return [{ k: 'l28Peek' }];
+  if (t === 'creatures can\'t be blocked this turn') return [{ k: 'l28M', np: 'creature', acts: [{ a: 'unb' }] }];
+  if ((m = t.match(/^your opponents can't cast spells this turn$/))) return [{ k: 'l28Silence' }];
+  if (t === 'end the turn') return null;
+  return null;
+}
+XOPS.l28Tf = function (op, ctx) { const c = l28Src(ctx); if (c && c.zone === 'bf') { tfInPlace(c); recomputeMods(); } }; XPROMPT.l28Tf = async function (op, pr) { const c = l28Src(pr.ctx); if (!c || c.zone !== 'bf') return; if (op.may && !__R(ME, G, await askYesNo(pr.title, `¿Transformar ${D(c).name}?`))) return; XOPS.l28Tf(op, pr.ctx); }; XTEXT.l28Tf = () => 'Transformar';
+XOPS.l28Blood = function (op, ctx) { const n = op.n === 'amt' ? ctx.amount || 0 : op.n; for (let i = 0; i < n; i++) makeToken(ctx.seat, BLOOD_T); if (n) log(`${pn(ctx.seat)} crea ${n} ficha${n === 1 ? '' : 's'} de Sangre.`); }; XTEXT.l28Blood = op => 'Crear Sangre';
+XOPS.l28NoDef = function (op, ctx) { const c = l28Src(ctx); if (c) { c.l28NoDefT = G.turnsTaken; log(`${cn(c)} puede atacar este turno aunque tenga defensor.`); } }; XTEXT.l28NoDef = () => 'Puede atacar aunque tenga defensor';
+EOE_TGT.l28Regen = { valid: (op, ctx, x) => EOE_TGT.l28T.valid(op, ctx, x), target: (op, ctx) => EOE_TGT.l28T.target(op, ctx) }; XOPS.l28Regen = function (op, ctx, t) { XOPS.regenT({}, ctx, t); }; XTEXT.l28Regen = () => 'Regenerar';
+EOE_TGT.l28Peek = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl) && !l28HexP(x.pl, ctx.seat)), target: (op, ctx) => { const o = oppsOf(ctx.seat).filter(alive)[0]; return o == null ? null : { pl: o }; } };
+XOPS.l28Peek = function (op, ctx, t) { if (!t || t.pl == null) return; log(`${pn(ctx.seat)} mira la mano de ${pn(t.pl)}.`); if (isHuman(ctx.seat)) { const l = G.p[t.pl].hand.map(id => D(G.cards[id]).name); toastTo(ctx.seat, `Mano de ${pn(t.pl)}: ${esc(l.join(', ') || 'vacía')}`); asSeat(ctx.seat, () => { showPeek28(t.pl); }); } }; XTEXT.l28Peek = () => 'Mirar la mano de un jugador';
+function showPeek28(o) { try { if (UI.modalKind) return; openModal('zone', `<header><h2>Mano de ${esc(G.p[o].name)}</h2><button class="btn" data-act="mclose">Cerrar</button></header><div class="mb">${cardGridHTML(G.p[o].hand.map(id => G.cards[id]), () => '')}</div>`); } catch (e) { console.error(e); } }
+XOPS.l28Silence = function (op, ctx) { for (const o of oppsOf(ctx.seat).filter(alive)) G.p[o].l28NoCast = G.turnsTaken; log(`Los oponentes de ${pn(ctx.seat)} no pueden lanzar hechizos este turno.`, 'bad'); }; XTEXT.l28Silence = () => 'Los oponentes no pueden lanzar hechizos este turno';
+{ const _uo28 = userResponseOpts; userResponseOpts = function (o, fits) { const r = _uo28.apply(this, arguments); return G && G.p[o].l28NoCast === G.turnsTaken ? r.filter(c => c.zone === 'bf') : r; }; }
+{ const _cs28d = castSpell; castSpell = async function (s, c) { if (G && G.p[s] && G.p[s].l28NoCast === G.turnsTaken) { if (!isBotSeat(s)) asSeat(s, () => toast('No puedes lanzar hechizos este turno.', true)); return false; } return __R(ME, G, await _cs28d.apply(this, arguments)); }; }
+/* ---------- lines ---------- */
+function l28Line2(a, l, PE) {
+  const t = l.replace(/\s+([.,])/g, '$1').replace(/\.$/, '').trim(); let m, md, v;
+  L28_ITP = /^whenever (?:enchanted|equipped) /.test(t) ? 'att' : /^whenever (?:a|an|another|one or more|~ or another) (?!player|opponent)/.test(t);
+  if ((m = t.match(/^mutate ((?:\{[^}]+\})+)$/))) return l28Flag(a, 'l28Mutate', l28Cost(m[1]));
+  if ((m = t.match(/^whenever ~ mutates, (.+)$/))) { const ops = PE(m[1].replace(/\bon it\b/g, 'on ~')); if (!ops.length) return false; a.l28OnMut = (a.l28OnMut || []).concat(ops); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^during your turn, ~ (.+)$/)) && (md = l27Mods(m[1]))) { (a.l27St ||= []).push({ cond: c => G.active === c.ctl, md }); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^during your turn, (.+?) ((?:gets?|have|has) .+)$/)) && (md = l27Mods(m[2])) && l28NP(m[1])) { const np = l28NP(m[1]); (a.l27St ||= []).push({ cond: c => G.active === c.ctl, who: (c, x) => np.f(x, c.ctl, c), md }); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^as long as (enchanted|equipped) (?:creature|permanent) is an? (.+?), it (.+)$/)) && (md = l27Mods(m[3])) && l28NP(m[2])) { const np = l28NP(m[2]); (a.l27St ||= []).push({ who: (c, x) => c.att === x.id && np.f(x, c.ctl, c), md }); return x26Trig(a, { ev: 'l28flag' }); }
+  if (/^~ can't be blocked except by creatures with flying or reach$/.test(t)) { a.l28NoBlk = b => hasKw(b, 'flying') || hasKw(b, 'reach'); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^~ can't be blocked by creatures with power (\d+) or (less|greater)$/))) { const n = +m[1], le = m[2] === 'less'; a.l28NoBlk = b => le ? P(b) > n : P(b) < n; return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^~ can't be blocked by (.+)$/)) && l28NP(m[1]) && !a.l27NoBlk) { const np = l28NP(m[1]); a.l28NoBlk = (b, s) => !np.f(b, s, null); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^this spell costs \{(\d+)\} less to cast for each (.+?) card in your graveyard$/))) { a.l28GyLess = { n: +m[1], f: m[2].split(/ (?:and|or|and\/or) /).map(l28Sing) }; return x26Trig(a, { ev: 'l28flag' }); }
+  // static bonuses of any group («other Knights you control get +1/+1 and have vigilance»)
+  if ((m = t.match(/^(.+?) ((?:gets?|have|has) .+?)(?: as long as (.+))?$/)) && !/^(?:~|it|you|enchanted|equipped|each player|target|as long as|this|that|whenever|when|at |if )/.test(m[1]) && l28NP(m[1].replace(/^each /, '')) && (md = l27Mods(m[2]))) { const cond = m[3] ? (cdCond(m[3]) || null) : null; if (m[3] && !cond) return false; const np = l28NP(m[1].replace(/^each /, '')); (a.l27St ||= []).push({ cond: cond ? c => cdOk(cond, { seat: c.ctl, src: c }) : null, who: (c, x) => np.f(x, c.ctl, c), land: !np.cre, md }); return l28StOk(t) ? x26Trig(a, { ev: 'l28flag' }) : (a.l27St.pop(), false); }
+  if ((m = t.match(/^~ ((?:gets|has) .+?) as long as (.+)$/)) && (md = l27Mods(m[1])) && (v = cdCond(m[2]))) { (a.l27St ||= []).push({ cond: c => cdOk(v, { seat: c.ctl, src: c }), md }); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^as long as (.+?), ~ ((?:gets|has) .+)$/)) && (md = l27Mods(m[2])) && (v = cdCond(m[1]))) { (a.l27St ||= []).push({ cond: c => cdOk(v, { seat: c.ctl, src: c }), md }); return x26Trig(a, { ev: 'l28flag' }); }
+  return false;
+}
+// the groups the engine already reads by itself (anthems) are left to it
+const l28StOk = t => !L28_ANTHEM(t);
+let L28_PROBE = false;
+function L28_ANTHEM(t) { return /^(?:other )?[a-z]+(?: and [a-z]+)? ?(?:creatures )?you control (?:get|have) /.test(t) && !/ with | without | token|nontoken|attacking|tapped|legendary|as long as/.test(t); }
+{ const _el28c = eoeLine; eoeLine = function (a, l, PE) { try { if (l28Late(a, l, PE)) return true; } catch (e) { console.error('l28Late', l, e); } return _el28c(a, l, PE); }; }
+// only when nothing else reads the line: it is tried on a copy first
+function l28Late(a, l, PE) {
+  const t = l.replace(/\.$/, '').trim(); L28_ITP = /^whenever (?:enchanted|equipped) /.test(t) ? 'att' : /^whenever (?:a|an|another|one or more|~ or another) (?!player|opponent)/.test(t);
+  if (/^mutate |^whenever ~ mutates/.test(t)) return l28Line2(a, l, PE); return false;
+}
+{ const _fx28 = fxLine; fxLine = function (a, l, PE) { const r = _fx28.apply(this, arguments); if (r) return r; try { return l28Line2(a, l, PE); } catch (e) { console.error('l28Line2', l, e); return false; } }; }
+{ const _cb28 = canBlock; canBlock = function (b, a) { if (!_cb28.apply(this, arguments)) return false; const f = AB(a).l28NoBlk; return !f || !!f(b, b.ctl); }; }
+{ const _cl28c = eoeCostLess; eoeCostLess = function (c, s) { let n = _cl28c.apply(this, arguments) || 0; try { const q = G && c ? abOf(D(c)).l28GyLess : null; if (q) n += q.n * G.p[s].gy.filter(id => id !== c.id && q.f.some(f => isType(G.cards[id], f))).length; } catch (e) { console.error(e); } return n; }; }
+{ const _do28 = fxDefOff; fxDefOff = function (c) { if (G && c && c.l28NoDefT != null && c.l28NoDefT === G.turnsTaken) return true; return _do28.apply(this, arguments); }; }
+{ const _up28n = userPlay; userPlay = async function (c) { if (G && c && !isType(c, 'land') && G.p[ME] && G.p[ME].l28NoCast === G.turnsTaken) { toast('No puedes lanzar hechizos este turno.', true); return; } return __R(ME, G, await _up28n.apply(this, arguments)); }; }
+
+/* =====================================================================
+   Tanda 28, part 4: general triggers («whenever another X dies / enters / attacks / becomes tapped…»), auras and equipment whose
+   creature dies, blocking, cycling, cards cast from the graveyard, targets in graveyards, more static conditions.
+   ===================================================================== */
+// a noun phrase about a card anywhere (graveyard, stack…): the same filter, without needing the battlefield
+const l28Card = (np, c, s) => { if (!c) return false; const z = c.zone; if (z === 'bf') return l28NP(np).f(c, s, null); try { c.zone = 'bf'; if (c.ctl == null) c.ctl = c.owner; return l28NP(np).f(c, s, null); } catch (e) { return false; } finally { c.zone = z; } };
+const l28CardNP = np => /^[a-z -]+$|with mana value|with power/.test(np) && !/control|own|attack|tapped|token|counter/.test(np) && l28NP(np);
+/* ---------- triggers ---------- */
+const L28_IT = t => t.replace(/^it (deals|gets|gains|connives)/, '~ $1');
+function l28Trig(a, t, PE) {
+  let m, ops; const add = (tr, e) => { L28_ITP = true; ops = PE(e); if (!ops.length) return false; return x26Trig(a, Object.assign({ ops }, tr)); };
+  // whenever another X you control dies / enters / attacks / becomes tapped / blocks
+  if ((m = t.match(/^when(?:ever)? (a|an|another|one or more|~ or another) (.+?) (dies|die|enters|enter|attacks|attack|becomes tapped|become tapped|blocks|block|is put into a graveyard from the battlefield|leaves the battlefield)(?: the battlefield)?(?: under your control)?, (.+)$/)) && !/^(?:player|opponent)/.test(m[2]) && !/ or | and |dealt damage|this turn/.test(m[2])) {
+    const under = / under your control, /.test(t); let np0 = m[2]; const np = l28NP(np0); if (!np) return false; const other = m[1] === 'another';
+    const ev = /^die|graveyard/.test(m[3]) ? 'dies' : /^enter/.test(m[3]) ? 'enter' : /^attack/.test(m[3]) ? 'attack' : /^becomes?/.test(m[3]) ? 'x26tapped' : /^block/.test(m[3]) ? 'l28block' : 'leave'; if (ev === 'leave') return false;
+    if (/graveyard/.test(m[3]) && !np.cre) return false;
+    L28_ITP = true; ops = PE(m[4]); if (!ops.length) return false; const batch = m[1] === 'one or more';
+    return x26Trig(a, { ev, l28: true, self: m[1] === '~ or another', run: (x, info) => { const c = info.c; if (!c) return; if (c.id === x.id) { if (m[1] !== '~ or another') { if (other || ev === 'dies') return; } } const s = x.ctl; if (under && info.ctl !== s) return; const who = info.ctl != null ? info.ctl : c.ctl; const keep = c.ctl; c.ctl = who; let ok; try { ok = c.id === x.id || l28Card(np0.replace(/^other /, ''), c, s); } finally { c.ctl = keep; } if (!ok) return; if (batch && !x26TurnOnce(x, 'b28' + ev + ':' + (G.x26Act || 0) + ':' + (G.combatId || 0))) return; trigger(x, ops, { entered: c, died: c, that: who, fxInfo: info, amount: info.n }); } });
+  }
+  if ((m = t.match(/^when(?:ever)? (enchanted|equipped) (?:creature|permanent|artifact) (dies|is put into a graveyard|becomes tapped|attacks or blocks|blocks), (.+)$/))) {
+    L28_ITP = false; ops = PE(m[3]); if (!ops.length) return false; const k = /dies|graveyard/.test(m[2]) ? 'l28AttDies' : m[2] === 'becomes tapped' ? 'l28AttTap' : 'l28AttBlk'; a[k] = (a[k] || []).concat(ops); if (k === 'l28AttBlk' && /attacks/.test(m[2])) a.equipAttack.push(...ops); return x26Trig(a, { ev: 'l28flag' });
+  }
+  if ((m = t.match(/^whenever ~ (blocks or becomes blocked|blocks|becomes blocked)(?: by a creature| a creature)?, (.+)$/))) { ops = PE(L28_IT(m[2])); if (!ops.length) return false; const w = m[1]; return x26Trig(a, { ev: w === 'becomes blocked' ? 'l28blocked' : 'l28block', self: true, selfOnly: true, ops }) && (w !== 'blocks or becomes blocked' || x26Trig(a, { ev: 'l28blocked', self: true, selfOnly: true, ops })); }
+  if ((m = t.match(/^whenever you cycle (a|another) card, (.+)$/))) { ops = PE(m[2]); if (!ops.length) return false; return x26Trig(a, { ev: 'l28cycle', who: 'you', ops }); }
+  if ((m = t.match(/^whenever an opponent discards a card, (.+)$/))) { ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: 'x26discard', who: 'opp', ops }); }
+  if ((m = t.match(/^whenever a player sacrifices a creature, (.+)$/))) { ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: 'sac', run: (x, info) => { if (info.c && isCreatureCard(info.c)) trigger(x, ops, { that: info.ctl }); } }); }
+  if ((m = t.match(/^at the beginning of each upkeep, (.+)$/))) { ops = PE(m[1]); if (!ops.length) return false; a.l28EachUp = (a.l28EachUp || []).concat(ops); return x26Trig(a, { ev: 'l28flag' }); }
+  if ((m = t.match(/^at the beginning of (?:enchanted player's|that player's) upkeep, that player (.+)$/)) && a.enchant === 'player') return false;
+  if ((m = t.match(/^whenever you activate a boast ability, (.+)$/))) { ops = PE(m[1]); if (!ops.length) return false; return x26Trig(a, { ev: 'l28boast', who: 'you', ops }); }
+  return false;
+}
+{ const _mv28d = moveCard; moveCard = function (c, to, opts) {
+  let w = []; try { if (G && c && c.zone === 'bf' && to !== 'bf') w = permsAll().filter(x => x.att === c.id && AB(x).l28AttDies); } catch (e) { console.error(e); }
+  const was = w.map(x => [x, AB(x).l28AttDies, x.ctl]); const r = _mv28d.apply(this, arguments);
+  try { if (was.length && c.zone === 'gy' || (was.length && c.token && to === 'gy')) for (const [x, ops, s] of was) { const k = x.ctl; if (x.ctl == null) x.ctl = s; trigger(x, ops, { died: c, entered: c, that: c.owner }); x.ctl = x.zone === 'bf' ? k : x.ctl; } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _tp28 = tapPerm; tapPerm = function (x) { const was = x && x.tapped; const r = _tp28.apply(this, arguments); try { if (G && x && !was && x.tapped && x.zone === 'bf') for (const y of permsAll()) if (y.att === x.id && AB(y).l28AttTap) trigger(y, AB(y).l28AttTap, { entered: x, that: x.ctl }); } catch (e) { console.error(e); } return r; }; }
+{ const _xu28d = xUpkeep; xUpkeep = function (s) { const r = _xu28d.apply(this, arguments); try { if (G && !G.over) for (const x of permsAll()) if (AB(x).l28EachUp) trigger(x, AB(x).l28EachUp, { that: s }); } catch (e) { console.error(e); } return r; }; }
+// the blocks of a combat (called from doCombat)
+function l28Blocks(blocks) { try { const seen = new Set(); for (const [b, a] of Object.entries(blocks || {})) { const bc = G.cards[b], ac = G.cards[a]; if (bc && bc.zone === 'bf') { fxEv('l28block', { c: bc, ctl: bc.ctl, s: bc.ctl, other: ac }); for (const y of permsAll()) if (y.att === bc.id && AB(y).l28AttBlk) trigger(y, AB(y).l28AttBlk, { entered: bc }); } if (ac && ac.zone === 'bf' && !seen.has(ac.id)) { seen.add(ac.id); fxEv('l28blocked', { c: ac, ctl: ac.ctl, s: ac.ctl, other: bc }); } } } catch (e) { console.error(e); } }
+{ const _uc28 = userCycle; userCycle = async function (c) { const was = c && c.zone; const r = __R(ME, G, await _uc28.apply(this, arguments)); if (c && was === 'hand' && c.zone === 'gy') { fxEv('l28cycle', { c, s: ME, ctl: ME }); __R(ME, G, await resolveNewPrompts(0)); } return r; }; }
+{ const _ua28 = userActivate; userActivate = async function (c, act) { const r = __R(ME, G, await _ua28.apply(this, arguments)); if (act && act.cond && act.cond.l28Boast && G) fxEv('l28boast', { c, s: ME, ctl: ME }); return r; }; }
+/* ---------- more conditions for «as long as …» ---------- */
+function l28C(t) {
+  let m; if ((m = t.match(/^it has (\w+) or more \+1\/\+1 counters on it$/))) { const n = cdNum(m[1]) || +m[1]; return c => (c.cnt.p1 || 0) >= n; }
+  if ((m = t.match(/^it has an? ([a-z+\/1-]+) counter on it$/))) { const k = l28CtrK(m[1]); return c => (c.cnt[k] || 0) > 0; }
+  if (t === "it's attacking") return c => c.atk != null; if (t === "it's untapped") return c => !c.tapped; if (t === "it's tapped") return c => c.tapped; if (t === 'it entered this turn') return c => c.castT === G.turnsTaken || c.sick;
+  if ((m = t.match(/^you have (\d+) or more life$/))) return c => G.p[c.ctl].life >= +m[1]; if ((m = t.match(/^you have (\d+) or less life$/))) return c => G.p[c.ctl].life <= +m[1]; if ((m = t.match(/^an opponent has (\d+) or less life$/))) return c => oppsOf(c.ctl).some(o => alive(o) && G.p[o].life <= +m[1]);
+  if (t === 'an opponent is poisoned') return c => oppsOf(c.ctl).some(o => G.p[o].poison > 0); if (t === 'an opponent has no cards in hand') return c => oppsOf(c.ctl).some(o => alive(o) && !G.p[o].hand.length);
+  if ((m = t.match(/^you control an? (.+)$/)) && l28NP(m[1])) { const np = l28NP(m[1]); return c => permsOf(c.ctl).some(x => np.f(x, c.ctl, c)); } if ((m = t.match(/^you control (two|three|four|five|six) or more (.+)$/)) && l28NP(m[2])) { const np = l28NP(m[2]), n = cdNum(m[1]); return c => permsOf(c.ctl).filter(x => np.f(x, c.ctl, c)).length >= n; }
+  const k = cdCond(t); return k ? c => cdOk(k, { seat: c.ctl, src: c }) : null;
+}
+/* ---------- lines ---------- */
+const L28_CTRS = { flying: 1, 'first strike': 1, deathtouch: 1, hexproof: 1, lifelink: 1, menace: 1, reach: 1, trample: 1, vigilance: 1, indestructible: 1 };
+function l28Line3(a, l, PE) {
+  const t = l.replace(/\s+([.,])/g, '$1').replace(/\.$/, '').trim(); let m, md, f; const st = o => { (a.l27St ||= []).push(o); return x26Trig(a, { ev: 'l28flag' }); };
+  if (l28Trig(a, t, PE)) return true;
+  if ((m = t.match(/^~ ((?:gets|has) .+?) as long as (.+)$/)) && (md = l27Mods(m[1])) && (f = l28C(m[2]))) return st({ cond: f, md });
+  if ((m = t.match(/^as long as (.+?), ~ ((?:gets|has) .+)$/)) && (md = l27Mods(m[2])) && (f = l28C(m[1]))) return st({ cond: f, md });
+  if ((m = t.match(/^during turns other than yours, ~ (.+)$/)) && (md = l27Mods(m[1]))) return st({ cond: c => G.active !== c.ctl, md });
+  if ((m = t.match(/^\{(\d+)\}: add one mana of any color$/))) { a.acts.push(x26PlainAct({ generic: +m[1], x26c: {}, x26key: ++X26_ACTKEY, x26NoBot: true, ops: [{ k: 'x26Mana', n: 1, cols: ['W', 'U', 'B', 'R', 'G'], one: true }], text: l })); return true; }
+  if (t === 'if ~ would die, exile it instead') return l28Flag(a, 'l28ExGy');
+  if ((m = t.match(/^you may cast ~ from your graveyard(?: as long as (.+))?$/))) { const g = m[1] ? l28C(m[1]) : () => true; if (!g) return false; return l28Flag(a, 'l28GyCast', g); }
+  if ((m = t.match(/^~ enters with (an?|one|two|three|four|five|six) (flying|first strike|deathtouch|hexproof|lifelink|menace|reach|trample|vigilance|indestructible|shield) counters? on it$/))) return l28Flag(a, 'l28EnterCtr', [[m[2], L27_N[m[1]] || cdNum(m[1]) || 1]]);
+  if ((m = t.match(/^~ enters with your choice of an? ([a-z ]+) counter or an? ([a-z ]+) counter on it$/)) && L28_CTRS[m[1]] && L28_CTRS[m[2]]) { a.etb.unshift({ k: 'l28CtrCh', list: [m[1], m[2]] }); return true; }
+  if ((m = t.match(/^this spell has flash as long as (.+)$/)) && (f = l28C(m[1]))) return l28Flag(a, 'l28FlashIf', f);
+  if ((m = t.match(/^you may cast (.+?) spells as though they had flash$/)) && l28CardNP(m[1])) return l28Flag(a, 'l28FlashNP', m[1]);
+  if ((m = t.match(/^(.+?) spells you cast cost \{(\d+)\} less to cast$/)) && l28CardNP(m[1])) return l28Flag(a, 'l28Less', { np: m[1], n: +m[2] });
+  if ((m = t.match(/^spells you cast from your graveyard cost \{(\d+)\} less to cast$/))) return l28Flag(a, 'l28LessGy', +m[1]);
+  if ((m = t.match(/^this spell costs \{(\d+)\} less to cast if (.+)$/)) && !/targets|cast|this turn/.test(m[2]) && (f = l28C(m[2]))) return l28Flag(a, 'l28SelfLess', { n: +m[1], f });
+  if ((m = t.match(/^this spell costs \{(\d+)\} less to cast for each (.+)$/)) && l28NP(m[2])) return l28Flag(a, 'l28SelfPer', { n: +m[1], np: m[2] });
+  if ((m = t.match(/^~ can't block (.+)$/)) && l28NP(m[1])) { const np = l28NP(m[1]); return l28Flag(a, 'l28NotBlock', x => np.f(x, x.ctl, null)); }
+  if ((m = t.match(/^(.+?) can't block$/)) && m[1] !== '~' && l28NP(m[1])) return l28Flag(a, 'l28NoBlkAll', m[1]);
+  if (t === "~ can't be blocked as long as it's attacking alone") return l28Flag(a, 'l28UnbIf', c => permsOf(c.ctl).filter(x => x.atk != null).length <= 1);
+  if ((m = t.match(/^~ can't be blocked as long as defending player controls an? (.+)$/)) && l28NP(m[1])) { const np = l28NP(m[1]); return l28Flag(a, 'l28UnbIf', c => c.atk != null && permsOf(c.atk).some(x => np.f(x, c.atk, null))); }
+  if ((m = t.match(/^~ can't attack unless (.+)$/)) && !/pay/.test(m[1])) { let g = null, q; if ((q = m[1].match(/^defending player (controls an? (.+)|is poisoned)$/))) { if (q[2] && !l28NP(q[2])) return false; const np = q[2] && l28NP(q[2]); g = c => oppsOf(c.ctl).some(o => alive(o) && (np ? permsOf(o).some(x => np.f(x, o, null)) : G.p[o].poison > 0)); } else g = l28C(m[1].replace(/another creature/, 'another creature')); return g ? l28Flag(a, 'l28AtkIf', g) : false; }
+  return false;
+}
+{ const _fl28 = fxLine; fxLine = function (a, l, PE) { const r = _fl28.apply(this, arguments); if (r) return r; try { return l28Line3(a, l, PE); } catch (e) { console.error('l28Line3', l, e); return false; } }; }
+{ const _rm28d = recomputeMods; recomputeMods = function () { _rm28d.apply(this, arguments); try { if (!G) return; for (const id of G.bf) { const c = G.cards[id]; if (!c) continue; const a = AB(c); if (a.l28AtkIf && !a.l28AtkIf(c)) (c.mods ||= newMods()).cantAtk = true; } } catch (e) { console.error(e); } }; }
+{ const _cb28d = canBlock; canBlock = function (b, a) { if (!_cb28d.apply(this, arguments)) return false; const A = AB(a), B = AB(b); if (B.l28NotBlock && B.l28NotBlock(a)) return false; if (A.l28UnbIf && A.l28UnbIf(a)) return false; if (l28AnyNoBlk()) for (const x of permsAll()) { const np = AB(x).l28NoBlkAll; if (np && l28NP(np).f(b, x.ctl, x)) return false; } return true; }; }
+function l28AnyNoBlk() { if (!G) return false; if (G.l28NbN !== G.nid) { G.l28NbN = G.nid; G.l28NbOn = Object.values(G.cards).some(c => c && G.defs[c.n] && abOf(D(c)).l28NoBlkAll); } return G.l28NbOn; }
+{ const _ff28 = fxFlash; fxFlash = function (x) { if (_ff28.apply(this, arguments)) return true; try { if (!G || !x || x.owner == null) return false; const f = abOf(D(x)).l28FlashIf; if (f && f(Object.assign({}, x, { ctl: x.owner }))) return true; for (const y of permsOf(x.owner)) { const np = AB(y).l28FlashNP; if (np && !isLand(x) && l28Card(np, x, x.owner)) return true; } } catch (e) { console.error(e); } return false; }; }
+{ const _cl28d = eoeCostLess; eoeCostLess = function (c, s) { let n = _cl28d.apply(this, arguments) || 0; try { if (G && c) { const a = abOf(D(c)); if (a.l28SelfLess && a.l28SelfLess.f(Object.assign({}, c, { ctl: s }))) n += a.l28SelfLess.n; if (a.l28SelfPer) { const np = l28NP(a.l28SelfPer.np); n += a.l28SelfPer.n * permsAll().filter(x => np.f(x, s, null)).length; } for (const y of permsOf(s)) { const q = AB(y).l28Less; if (q && l28Card(q.np, c, s)) n += q.n; if (AB(y).l28LessGy && c.zone === 'gy') n += AB(y).l28LessGy; } } } catch (e) { console.error(e); } return n; }; }
+// enters with counters
+{ const _mv28e = moveCard; moveCard = function (c, to, opts) { const was = c && c.zone; const r = _mv28e.apply(this, arguments); try { if (G && c && c.zone === 'bf' && was !== 'bf') for (const [k, n] of abOf(D(c)).l28EnterCtr || []) { addCounters(c, n, k, true); log(`${cn(c)} entra con ${n > 1 ? n + ' contadores' : 'un contador'} ${ctrName(k)}.`); } } catch (e) { console.error(e); } return r; }; }
+XOPS.l28CtrCh = function (op, ctx) { const c = l28Src(ctx); if (c && c.zone === 'bf') { addCounters(c, 1, op.list[0], true); log(`${cn(c)} recibe un contador ${ctrName(op.list[0])}.`); recomputeMods(); } };
+XPROMPT.l28CtrCh = async function (op, pr) { const c = l28Src(pr.ctx); if (!c || c.zone !== 'bf') return; const i = __R(ME, G, await askChoice(`${pr.title}: ¿con qué contador entra?`, op.list.map(ctrName))); const k = op.list[i != null && +i >= 0 ? +i : 0]; addCounters(c, 1, k, true); log(`${cn(c)} recibe un contador ${ctrName(k)}.`); recomputeMods(); };
+XTEXT.l28CtrCh = op => `Entra con un contador a elegir: ${op.list.map(ctrName).join(' o ')}`;
+/* ---------- cast from the graveyard ---------- */
+const l28GyOk = (s, c) => { const f = c && c.zone === 'gy' && c.owner === s && G.defs[c.n] ? abOf(D(c)).l28GyCast : null; return !!(f && f(Object.assign({}, c, { ctl: s }))); };
+{ const _gm28d = gyMenuItems; gyMenuItems = function (c, items) { const r = _gm28d.apply(this, arguments); try { if (c && c.owner === ME && abOf(D(c)).l28GyCast) items.push({ label: `Lanzar desde el cementerio (${esc(D(c).mana_cost || '')})${l28GyOk(ME, c) ? '' : ' — ahora no puedes'}`, fn: () => { closeModal(); if (!l28GyOk(ME, c)) { toast('Ahora no se cumple la condición para lanzarla.'); return; } if (!sorcTiming(ME) && !isInstantSpeed(c)) { toast('Solo en tu fase principal.'); return; } userPlay(c); } }); } catch (e) { console.error(e); } return r; }; }
+{ const _bm28d = botMain; botMain = async function (s, phase) {
+  const r = __R(ME, G, await _bm28d.apply(this, arguments));
+  try { if (G && !G.over && alive(s) && phase !== 1) for (const id of G.p[s].gy.slice()) { const c = G.cards[id]; if (!c || c.zone !== 'gy' || !l28GyOk(s, c) || l27NoCast(s, c)) continue; const sol = solve(s, fullCost(c, s)); if (!sol) continue; pay(s, sol); log(`${pn(s)} lanza ${cn(c)} desde el cementerio.`); __R(ME, G, await castSpell(s, c)); sba(); render(); } } catch (e) { if (e === ABORT) throw e; console.error(e); }
+  return r;
+}; }
+/* ---------- targets in graveyards ---------- */
+const l28GyList = (op, ctx) => { const s = ctx.seat, src = l28Src(ctx); const ss = op.from === 'you' ? [s] : op.from === 'opp' ? oppsOf(s) : aliveSeats(); return ss.flatMap(o => G.p[o].gy.map(id => G.cards[id])).filter(c => c && (!src || c.id !== src.id) && (!op.np || l28Card(op.np, c, s))); };
+function l28GyDo(op, l, ctx) { for (const c of l) { if (!c || c.zone !== 'gy') continue; if (op.to === 'hand') { moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); } else if (op.to === 'bf') { moveCard(c, 'bf', { ctl: ctx.seat, tapped: !!op.tapped }); log(`${cn(c)} vuelve al campo${op.tapped ? ' girada' : ''}.`); if (op.ctr && c.zone === 'bf') addCounters(c, op.ctr, 'p1', true); } else if (op.to === 'top' || op.to === 'bottom') { moveCard(c, 'lib', { pos: op.to }); log(`${cn(c)} va ${op.to === 'top' ? 'encima' : 'al fondo'} de la biblioteca.`); } else { moveCard(c, 'exile'); log(`Se exilia ${cn(c)} del cementerio de ${pn(c.owner)}.`); } } }
+XOPS.l28Gy = function (op, ctx) { const l = l28GyList(op, ctx).sort((x, y) => (D(y).cmc || 0) - (D(x).cmc || 0)).slice(0, op.n); l28GyDo(op, l, ctx); };
+const l28GyPick = async (op, pr) => { const l = l28GyList(op, pr.ctx); if (!l.length) return []; return __R(ME, G, await l24PickN(l, op.n, `${pr.title}: ${XTEXT.l28Gy(op)}`)); };
+XPROMPT.l28Gy = async function (op, pr) { l28GyDo(op, __R(ME, G, await l28GyPick(op, pr)), pr.ctx); }; L26_PRE.l28Gy = async (op, pr) => { __R(ME, G, await l28GyPick(op, pr)); };
+XTEXT.l28Gy = op => `${op.n > 1 ? 'Hasta ' + op.n + ' cartas' : 'Una carta'}${op.np ? ' (' + l28Es(op.np) + ')' : ''} del cementerio ${{ hand: 'a la mano', bf: 'al campo', top: 'encima de la biblioteca', bottom: 'al fondo de la biblioteca', exile: 'al exilio' }[op.to]}`;
+/* ---------- a few more sentences ---------- */
+function l28Sent4(t, PE) {
+  let m, q;
+  if ((m = t.match(/^return (?:up to )?(two |three |one )?target (.+? )?cards? from your graveyard to (your hand|the battlefield( tapped)?)(?: with an additional \+1\/\+1 counter on (?:it|them))?$/)) && (!m[2] || l28CardNP(m[2].trim()))) return [{ k: 'l28Gy', np: (m[2] || '').trim() || null, n: m[1] ? L27_N[m[1].trim()] : 1, from: 'you', to: /hand/.test(m[3]) ? 'hand' : 'bf', tapped: !!m[4], ctr: /additional/.test(t) ? 1 : 0 }];
+  if ((m = t.match(/^return target (.+?) card with mana value (\d+) or less from your graveyard to (your hand|the battlefield( tapped)?)$/)) && l28CardNP(m[1])) return [{ k: 'l28Gy', np: `${m[1]} with mana value ${m[2]} or less`, n: 1, from: 'you', to: /hand/.test(m[3]) ? 'hand' : 'bf', tapped: !!m[4] }];
+  if ((m = t.match(/^exile (?:up to )?(one |two |three )?target (.+? )?cards? from (a|a single|an opponent's) graveyards?$/)) && (!m[2] || l28CardNP(m[2].trim()))) return [{ k: 'l28Gy', np: (m[2] || '').trim() || null, n: m[1] ? L27_N[m[1].trim()] : 1, from: /opponent/.test(m[3]) ? 'opp' : 'any', to: 'exile' }];
+  if (t === 'return target creature you own to your hand') return [{ k: 'l28T', np: 'creature you own', acts: [{ a: 'hand' }] }];
+  if (t === "put all creatures on the bottom of their owners' libraries") return [{ k: 'l28M', np: 'creature', acts: [{ a: 'bottom' }] }];
+  if (t === 'each player chooses a creature they control. destroy the rest') return [{ k: 'l28Keep1' }];
+  if ((m = t.match(/^distribute (two|three|four|five|x) \+1\/\+1 counters among (?:up to |any number of |one, two, or three |one or two )?(?:\w+ )?target (.+?)s?$/)) && l28NP(m[2])) return [{ k: 'l28Dist', n: m[1] === 'x' ? 'x' : cdNum(m[1]), np: m[2] }];
+  if ((m = t.match(/^(?:it|~) deals that much damage to (any target|target player or planeswalker|target creature)$/))) return [{ k: 'l27DmgN', x: true, f: m[1] }];
+  if (/^(?:it|~) deals that much damage to (?:that player|each opponent|each player)$/.test(t)) return [{ k: 'l28PA', who: /that player/.test(t) ? 'that' : /opponent/.test(t) ? 'opps' : 'each', a: 'dmg', q: { x: true } }];
+  if ((m = t.match(/^(?:it|~) deals (\d+) damage to defending player$/))) return [{ k: 'l28PA', who: 'def', a: 'dmg', q: { n: +m[1] } }];
+  if ((m = t.match(/^defending player (.+)$/)) && (q = l28Pl(m[1]))) return [Object.assign({ k: 'l28PA', who: 'def' }, q)];
+  if ((m = t.match(/^flip a coin\. if you win the flip, (.+?)(?:\. if you lose the flip, (.+))?$/))) { const w = PE(m[1]), z = m[2] ? PE(m[2]) : []; return w.length && (!m[2] || z.length) ? [{ k: 'l28Coin', win: w, lose: z }] : null; }
+  if ((m = t.match(/^flip a coin\. if you lose the flip, (.+)$/))) { const z = PE(m[1]); return z.length ? [{ k: 'l28Coin', win: [], lose: z }] : null; }
+  if (t === 'return this card from your graveyard to the battlefield' || t === 'return this card from your graveyard to the battlefield tapped') return [{ k: 'l28SelfGy', to: 'bf', tapped: /tapped/.test(t) }];
+  if (t === 'return this card from your graveyard to your hand' || t === 'return this card to its owner\'s hand') return [{ k: 'l28SelfGy', to: 'hand' }];
+  return null;
+}
+{ const _one28d = l28One; l28One = function (t, first) { return _one28d.apply(this, arguments) || l28Sent4(t, x => parseEffects(x)); }; }
+{ const _pa28 = XOPS.l28PA; XOPS.l28PA = function (op, ctx) { if (op.who === 'def') { const c0 = l28Src(ctx) || {}; const o = ctx.def != null ? ctx.def : c0.atk != null ? c0.atk : c0.att != null && G.cards[c0.att] ? G.cards[c0.att].atk : null; if (o != null) l28PlDo(op, o, ctx); return; } return _pa28.apply(this, arguments); }; }
+XTEXT.l28PA = op => `${{ that: 'Ese jugador', opps: 'Cada oponente', each: 'Cada jugador', you: 'Tú', def: 'El jugador defensor' }[op.who]}: ${l28PTxt(op)}`;
+const l28CoinDo = (op, ctx) => { const w = Math.random() < 0.5; log(`${pn(ctx.seat)} lanza una moneda: ${w ? 'gana' : 'pierde'}.`); return w ? op.win : op.lose; };
+XOPS.l28Coin = function (op, ctx) { const o = l28CoinDo(op, ctx); if (o.length) runOpsAI(o, ctx); }; XPROMPT.l28Coin = async function (op, pr) { const o = l28CoinDo(op, pr.ctx); if (!o.length) return; const n0 = UI.prompts.length; userOps(o, pr.ctx, l28Src(pr.ctx)); __R(ME, G, await resolveNewPrompts(n0)); };
+XTEXT.l28Coin = op => `Lanzar una moneda: si ganas, ${op.win.map(opText).join(', ') || 'nada'}${op.lose.length ? '; si pierdes, ' + op.lose.map(opText).join(', ') : ''}`;
+XOPS.l28SelfGy = function (op, ctx) { const c = l28Src(ctx); if (!c || c.zone !== 'gy') return; moveCard(c, op.to, op.to === 'bf' ? { ctl: ctx.seat, tapped: !!op.tapped } : undefined); log(`${cn(c)} vuelve ${op.to === 'bf' ? 'al campo' : 'a la mano'}.`); }; XTEXT.l28SelfGy = op => `Vuelve del cementerio ${op.to === 'bf' ? 'al campo' : 'a la mano'}`;
+CHGEN.l28Keep1 = function* (s, op, ctx) { const keep = []; for (const o of apnapOrder(aliveSeats())) { const l = permsOf(o).filter(isCreature); if (!l.length) continue; keep.push(l.length === 1 ? l[0] : (yield { t: 'pick', o, list: l, title: `${chTitle(ctx, 'Efecto')}: elige la criatura que conservas`, ai: q => bestBy(q, value) }) || l[0]); } for (const c of permsAll().filter(isCreature)) if (!keep.includes(c)) destroy(c); log(`Cada jugador conserva una criatura: ${keep.map(cn).join(', ')}.`, 'bad'); };
+CHWHO.l28Keep1 = () => aliveSeats().filter(o => permsOf(o).filter(isCreature).length > 1); XOPS.l28Keep1 = (op, ctx) => chGo('l28Keep1', ctx.seat, op, ctx); XTEXT.l28Keep1 = () => 'Cada jugador conserva una criatura; se destruyen las demás';
+XOPS.l28Dist = function (op, ctx) { const n = op.n === 'x' ? ctx.amount || 0 : op.n; const c = EOE_TGT.l28T.target({ np: op.np, acts: [{ a: 'ctr', kind: 'p1' }] }, ctx); if (c && n) { addCounters(c, n, 'p1', true); log(`${cn(c)} recibe ${n} contadores +1/+1.`); } };
+XPROMPT.l28Dist = async function (op, pr) { const n = op.n === 'x' ? pr.ctx.amount || 0 : op.n; for (let i = 0; i < n; i++) { const t = __R(ME, G, await pickTarget({ k: 'l28T', np: op.np, acts: [{ a: 'ctr', kind: 'p1', n: { n: 1 } }] }, pr.ctx, `${pr.title}: reparte los contadores +1/+1 (${i + 1} de ${n}; puedes repetir)`)); if (t && t.card) { addCounters(t.card, 1, 'p1', true); log(`${cn(t.card)} recibe un contador +1/+1.`); } } };
+L26_PRE.l28Dist = async (op, pr) => { const n = op.n === 'x' ? pr.ctx.amount || 0 : op.n; for (let i = 0; i < n; i++) __R(ME, G, await pickTarget({ k: 'l28T', np: op.np, acts: [{ a: 'ctr', kind: 'p1', n: { n: 1 } }] }, pr.ctx, `${pr.title}: reparte los contadores +1/+1 (${i + 1} de ${n}; puedes repetir)`)); };
+XTEXT.l28Dist = op => `Repartir ${op.n === 'x' ? 'X' : op.n} contadores +1/+1`;
+
+/* =====================================================================
+   Tanda 28, part 5: the condition of «at the beginning of your upkeep / end step, if …» is always checked (before, a condition the engine
+   didn't know counted as true), and «whenever … this turn» conditions are remembered.
+   ===================================================================== */
+function l28Mem() { if (!G) return null; if (!G.l28M || G.l28M.t !== G.turnsTaken) G.l28M = { t: G.turnsTaken, died: [], disc: [], sac: [], gyLeft: [], toHand: [], ent: [], ctr: [], left: 0, cyc: [] }; return G.l28M; }
+{ const _fe28e = fxEv; fxEv = function (ev, info) {
+  try { const m = G && info && l28Mem(); if (m) { const s = info.ctl != null ? info.ctl : info.s; const c = info.c; if (ev === 'dies') m.died.push(s); else if (ev === 'x26discard') m.disc.push(s); else if (ev === 'sac') m.sac.push([s, c ? D(c).type_line || '' : '']); else if (ev === 'gyLeave') m.gyLeft.push(s); else if (ev === 'enter' && c) m.ent.push([s, c.id, isCreature(c)]); else if ((ev === 'ctr' || ev === 'x26ctr') && c) m.ctr.push([s != null ? s : c.ctl, c.id, isCreature(c)]); else if (ev === 'l28cycle') m.cyc.push(s); } } catch (e) { console.error(e); }
+  return _fe28e.apply(this, arguments);
+}; }
+{ const _mv28f = moveCard; moveCard = function (c, to, opts) { const was = c && c.zone, k = c && c.ctl; const r = _mv28f.apply(this, arguments); try { if (G && was === 'bf' && c.zone !== 'bf') { const m = l28Mem(); if (to === 'hand') m.toHand.push(c.owner); if (!isLand(c)) m.left++; void k; } } catch (e) { console.error(e); } return r; }; }
+const l28NumW = w => cdNum(w) || L27_N[w] || +w || ({ thirteen: 13, twelve: 12, seven: 7, eight: 8, nine: 9, ten: 10 })[w] || 0;
+{ const _c28 = l28C; l28C = function (t0) {
+  const t = String(t0).trim(); let m, f;
+  if ((m = t.match(/^you have exactly (\w+) life$/))) { const n = l28NumW(m[1]); return c => G.p[c.ctl].life === n; }
+  if ((m = t.match(/^you have exactly (\w+) cards in (?:your )?hand$/))) { const n = l28NumW(m[1]); return n ? c => G.p[c.ctl].hand.length === n : null; }
+  if ((m = t.match(/^you have fewer than (\w+) cards in hand$/))) { const n = l28NumW(m[1]); return n ? c => G.p[c.ctl].hand.length < n : null; }
+  if ((m = t.match(/^you have (\d+) or more cards in your library$/))) return c => G.p[c.ctl].lib.length >= +m[1];
+  if (t === 'you have at least 15 life more than your starting life total') return c => G.p[c.ctl].life >= 55;
+  if (t === 'you control a commander') return c => controlsCommander(c.ctl);
+  if ((m = t.match(/^you control (exactly one|no|three or more) (.+?)(?: other than ~)?$/)) && l28NP(m[2])) { const np = l28NP(m[2]), oth = /other than ~/.test(t); return c => { const n = permsOf(c.ctl).filter(x => np.f(x, c.ctl, c) && !(oth && x.id === c.id)).length; return m[1] === 'no' ? n === 0 : m[1] === 'exactly one' ? n === 1 : n >= 3; }; }
+  if ((m = t.match(/^(?:your opponents control|a player controls) no (.+)$/)) && l28NP(m[1])) { const np = l28NP(m[1]), opp = /^your/.test(t); return c => opp ? !permsAll().some(x => x.ctl !== c.ctl && np.f(x, c.ctl, null)) : aliveSeats().some(o => !permsOf(o).some(x => np.f(x, o, null))); }
+  if ((m = t.match(/^~ (attacked|didn't attack) this turn$/))) return c => (c.l28AtkT === G.turnsTaken || c.attackedTurn === G.turnsTaken) === (m[1] === 'attacked');
+  if (t === '~ is tapped') return c => !!c.tapped; if (t === '~ is untapped') return c => !c.tapped;
+  if ((m = t.match(/^~ (?:has no|doesn't have an?) ([a-z+\/0-9-]+) counters? on it$/))) { const k = l28CtrK(m[1]); return c => !(c.cnt[k] > 0); }
+  if ((m = t.match(/^~ has (\w+) or (more|fewer) ([a-z+\/0-9-]+) counters on it$/) || t.match(/^there are (\w+) or (more|fewer) ([a-z+\/0-9-]+) counters on ~$/))) { const n = l28NumW(m[1]), k = l28CtrK(m[3]); return n ? c => (m[2] === 'more' ? (c.cnt[k] || 0) >= n : (c.cnt[k] || 0) <= n) : null; }
+  if (t === 'a creature died under your control this turn' || t === 'a creature you controlled died this turn') return c => l28Mem().died.includes(c.ctl);
+  if ((m = t.match(/^(two|three|four) or more creatures died this turn$/))) { const n = l28NumW(m[1]); return () => l28Mem().died.length >= n; }
+  if (t === 'you discarded a card this turn') return c => l28Mem().disc.includes(c.ctl);
+  if ((m = t.match(/^you sacrificed an? ([a-z]+) this turn$/))) { const k = m[1]; return c => l28Mem().sac.some(q => q[0] === c.ctl && (k === 'permanent' || new RegExp('\\b' + k + '\\b', 'i').test(q[1]))); }
+  if (t === 'a card left your graveyard this turn' || t === 'one or more cards left your graveyard this turn') return c => l28Mem().gyLeft.includes(c.ctl);
+  if (/^a permanent was (?:returned to|put into) your hand from the battlefield this turn$/.test(t)) return c => l28Mem().toHand.includes(c.ctl);
+  if (t === 'another creature entered the battlefield under your control this turn') return c => l28Mem().ent.some(q => q[0] === c.ctl && q[2] && q[1] !== c.id);
+  if ((m = t.match(/^(two|three) or more creatures entered the battlefield under your control this turn$/))) { const n = l28NumW(m[1]); return c => l28Mem().ent.filter(q => q[0] === c.ctl && q[2]).length >= n; }
+  if (t === 'you put a counter on ~ this turn') return c => l28Mem().ctr.some(q => q[1] === c.id); if (t === 'you put a counter on a creature this turn') return c => l28Mem().ctr.some(q => q[2]);
+  if (t === 'an opponent lost life this turn') return c => oppsOf(c.ctl).some(o => (G.p[o].lostTurn || 0) > 0); if ((m = t.match(/^you lost (\w+) or more life this turn$/))) { const n = l28NumW(m[1]); return c => (G.p[c.ctl].lostTurn || 0) >= n; }
+  if (t === "you didn't cast a spell this turn") return c => !(G.p[c.ctl].castThisTurn > 0);
+  if (t === 'an opponent has more cards in hand than you') return c => oppsOf(c.ctl).some(o => alive(o) && G.p[o].hand.length > G.p[c.ctl].hand.length);
+  if ((m = t.match(/^you cycled (two|three) or more cards this turn$/))) { const n = l28NumW(m[1]); return c => l28Mem().cyc.filter(s => s === c.ctl).length >= n; }
+  if (t === 'you had a land enter the battlefield under your control this turn') return c => l28Mem().ent.some(q => q[0] === c.ctl && G.cards[q[1]] && isLand(G.cards[q[1]]));
+  if ((m = t.match(/^you have (\w+) or more (.+?) cards in your graveyard$/)) && l28CardNP(m[2])) { const n = l28NumW(m[1]); return n ? c => G.p[c.ctl].gy.filter(id => l28Card(m[2], G.cards[id], c.ctl)).length >= n : null; }
+  if (t === 'a nonland permanent left the battlefield this turn or a spell was warped this turn') return () => voidOn();
+  if (t === "you have the city's blessing") return c => !!pctr(G.p[c.ctl]).blessing;
+  if (t === "~ isn't prepared") return c => !c.x26Prep;
+  if ((m = t.match(/^there are ([a-z]+) or more ([a-z]+) and[/]or ([a-z]+) cards in your graveyard$/))) { const n = l28NumW(m[1]); return c => G.p[c.ctl].gy.filter(id => isType(G.cards[id], m[2]) || isType(G.cards[id], m[3])).length >= n; }
+  if ((m = t.match(/^there are ([a-z]+) or more mana values among cards in your graveyard$/))) { const n = l28NumW(m[1]); return c => new Set(G.p[c.ctl].gy.map(id => D(G.cards[id]).cmc || 0)).size >= n; }
+  if ((m = t.match(/^enchanted creature's power is ([0-9]+) or (greater|less)$/))) return c => { const x = c.att != null && G.cards[c.att]; return !!x && (m[2] === 'greater' ? P(x) >= +m[1] : P(x) <= +m[1]); };
+  if ((m = t.match(/^you drew ([a-z]+) or more cards this turn$/))) { const n = l28NumW(m[1]); return c => G.p[c.ctl].drawT === G.turnsTaken && (G.p[c.ctl].drawN || 0) >= n; }
+  if ((m = t.match(/^you attacked with an? ([a-z]+) this turn$/)) && (L28_SUB.has(m[1]) || m[1] === 'hero')) return c => permsOf(c.ctl).some(x => (x.l28AtkT === G.turnsTaken || x.attackedTurn === G.turnsTaken) && l27Is(x, m[1]));
+  if ((m = t.match(/^an? ([a-z]+) entered the battlefield under your control this turn$/)) && (L28_SUB.has(m[1]) || m[1] === 'hero')) return c => l28Mem().ent.some(q => q[0] === c.ctl && G.cards[q[1]] && l27Is(G.cards[q[1]], m[1]));
+  if ((f = _c28.call(this, t))) return f;
+  for (const [sep, all] of [[' and ', true], [' or ', false]]) { const q = t.split(sep); if (q.length !== 2) continue; const x = l28C(q[0]), y = x && l28C(q[1]); if (x && y) return c => all ? x(c) && y(c) : x(c) || y(c); }
+  return null;
+}; }
+{ const _co28e = cdOk; cdOk = function (sp, ctx) { if (sp && sp.k === 'l28c') { const f = l28C(sp.text); const src = ctx && ctx.src ? G.cards[ctx.src.id] || ctx.src : null; try { return !!(f && src && f(src)); } catch (e) { console.error(e); return false; } } return _co28e.apply(this, arguments); }; }
+const L28_KNOWN = /an opponent lost \d+ or more life this turn|an opponent has \w+ or more poison counters|you control a creature with power \d+ or greater|you control \w+ or more lands|a permanent you controlled left the battlefield this turn|a permanent left the battlefield under your control this turn|you're the monarch|you control three or more permanents you don't own|you gained and lost life this turn|(?:you've|you have|you) gained \w+ or more life this turn|you gained life this turn/;
+{ const _xp28 = xParseLine; xParseLine = function (a, l, raw, isSpell) {
+  const m = l.match(/^at the beginning of (your upkeep|each end step|your end step),? if (.+?), (.+)$/);
+  if (m && !L28_KNOWN.test(m[2])) {
+    const known = l28C(m[2]); const ops = parseEffects(m[3]);
+    if (!known) { a.unparsed.push(l); return true; }
+    const list = ops.map(o => Object.assign({}, o, { cnd: o.cnd ? { all: [o.cnd, { k: 'l28c', text: m[2] }] } : { k: 'l28c', text: m[2] } }));
+    if (!ops.length) (a.emptyOps ||= []).push(m[3]); if (m[1] === 'your upkeep') a.upkeep.push(...list); else a.endTrig.push({ each: /^each/.test(m[1]), cond: null, ops: list }); return true;
+  }
+  return _xp28.apply(this, arguments);
+}; }
+/* ---------- «legendary creature», «Human creature»: both words, not one or the other ---------- */
+const L28_TM = new Map();
+function l28Both(phrase) { // → [{ base, extra }] when some part has a subtype (or legendary, snow) before a card type
+  let r = L28_TM.get(phrase); if (r !== undefined) return r; r = null; const alts = String(phrase).toLowerCase().split(/ and[/]or | or | and |, /); const out = [];
+  for (const alt of alts) { const w = alt.trim().split(' ').filter(Boolean); const last = l28Sing(w[w.length - 1] || ''); const ex = w.slice(0, -1).filter(x => x === 'legendary' || x === 'snow' || (L28_SUB.has(l28Sing(x)) && !L28_BASE[l28Sing(x)])); if (w.length > 1 && ['creature', 'artifact', 'enchantment', 'land', 'planeswalker', 'permanent', 'card', 'spell'].includes(last) && ex.length) { out.push({ base: w.filter(x => !ex.includes(x)).join(' '), extra: ex.map(l28Sing) }); r = out; } else out.push({ base: alt, extra: [] }); }
+  L28_TM.set(phrase, r); return r;
+}
+{ const _tm28 = typeMatchDef; typeMatchDef = function (d, phrase, card) {
+  const r = _tm28.apply(this, arguments); if (!r || !d || typeof phrase !== 'string' || phrase.indexOf(' ') < 0) return r; const q = l28Both(phrase); if (!q) return r;
+  const tl = (d.type_line || '').toLowerCase(); const ch = /changeling/.test((d.oracle_text || '').toLowerCase()); return q.some(p => _tm28.call(this, d, p.base, card) && p.extra.every(x => new RegExp('\\b' + x + '\\b').test(tl) || (ch && x !== 'legendary' && x !== 'snow')));
+}; }
 </script>
 
 <script src="/config.js"></script>
