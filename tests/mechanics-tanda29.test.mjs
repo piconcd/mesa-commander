@@ -80,6 +80,6 @@ test('optional costs, freerunning and prowl', () => {
 
 test('small corrections', () => {
   assert.match(html, /l\.match\(\/\^equip\(\?! abilities\)/, '«Equip abilities you activate cost…» is not an equip cost');
-  assert.match(html, /const wg = \/ as long as \/\.test\(l\) \? null/, 'ward with a condition is not given always');
+  assert.ok(html.includes('const wg = /(?:^| )as long as /.test(l) ? null'), 'ward with a condition is not given always');
   assert.match(html, /return k === 1 && !n \? \[\{ k: 'l28T'/, '«up to one target» can be none');
 });
