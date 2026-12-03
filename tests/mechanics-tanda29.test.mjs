@@ -22,7 +22,7 @@ const cre = (o = {}) => Object.assign({ zone: 'bf', ctl: 1, owner: 1, t: ['creat
 test('damage prevention: shields, sources and permanents that prevent', () => {
   const G = { turnsTaken: 5, l29Sh: [], cards: {}, fxInCombat: false }; const perms = [];
   const env = Object.assign({}, COMMON, { G, permsAll: () => perms, AB: c => c.ab || {}, log: () => {}, cn: c => c.id, pn: s => s, ctrName: k => k, setTimeout0: () => {}, recomputeMods: () => {}, sba: () => {}, l28Src: ctx => ctx.src });
-  const { prev, all, shield } = run(env, NPCODE + slice('const l29CantPrev = ', '{ const _dd29 = dealDamage;') + slice('const l29Shield = ', 'EOE_TGT.l29Pv = ') + '\nreturn { prev: l29Prev, all: l29PvAll, shield: l29Shield };');
+  const { prev, all, shield } = run(env, NPCODE + slice('let l29CantPrev = ', '{ const _dd29 = dealDamage;') + slice('const l29Shield = ', 'EOE_TGT.l29Pv = ') + '\nreturn { prev: l29Prev, all: l29PvAll, shield: l29Shield };');
   const red = cre({ id: 9, ctl: 2, col: ['R'] }); const me = cre({ id: 3 });
   shield({ seat: 1 }, { on: { pl: 1 }, n: 2 }); assert.equal(prev(3, red, { pl: 1 }), 1); assert.equal(prev(3, red, { pl: 1 }), 3, 'the shield is used up');
   shield({ seat: 1 }, { text: 'prevent all damage that would be dealt to you and creatures you control this turn by creatures' }); assert.equal(prev(4, red, { pl: 1 }), 0); assert.equal(prev(4, red, { c: me }), 0); assert.equal(prev(4, cre({ t: ['artifact'], id: 8 }), { pl: 1 }), 4); assert.equal(prev(4, red, { pl: 2 }), 4);
