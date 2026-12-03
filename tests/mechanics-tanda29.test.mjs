@@ -51,7 +51,7 @@ test('«it» of the second sentence', () => {
 
 test('costs of «you may X. if you do…» and «unless you X»', () => {
   const env = Object.assign({}, COMMON, { L27_N: { a: 1, an: 1, another: 1, two: 2, three: 3 }, l28Cost: t => ({ text: t }), l28CtrK: k => (k === '+1/+1' ? 'p1' : k) });
-  const c = run(env, NPCODE + slice('function l29CostP(t) {', 'const l29CostEs = ') + '\nreturn l29CostP;');
+  const c = run(env, NPCODE + slice('function l29CostP(t) {', 'let l29CostEs = ') + '\nreturn l29CostP;');
   assert.equal(c('pay {2}{g}').k, 'mana'); assert.deepEqual(c('pay 3 life'), { k: 'life', n: 3 }); assert.equal(c('discard a card').n, 1); assert.equal(c('discard a card at random').rnd, true); assert.equal(c('sacrifice ~').a, 'sacrifice');
   const s = c('sacrifice another creature'); assert.equal(s.other, true); assert.equal(s.np, 'creature'); assert.equal(c('return an untapped forest you control to its owner\'s hand').unt, true); assert.equal(c('return a creature you control'), null, 'it must say where'); assert.deepEqual(c('remove a +1/+1 counter from ~'), { k: 'ctr', n: 1, kind: 'p1' }); assert.equal(c('win the game'), null);
 });
