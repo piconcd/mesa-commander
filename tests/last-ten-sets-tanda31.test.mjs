@@ -71,3 +71,11 @@ test('what the review found is read whole', () => {
   for (const t of ['discard a card, then draw a card', 'gain control of target nonland permanent an opponent controls. that opponent draws three cards', 'exile up to one target nonland permanent and up to one target nonland permanent card from a graveyard']) assert.ok(html.includes(t), t);
   assert.match(html, /if \(a\.l29Conspire \|\| l31Cons\(s, c\)\)/); assert.match(html, /if \(alt\.web\) \{ const w = __R\(ME, G, await pickFromList\(l31WebL\(ME\)/);
 });
+
+test('«only once each turn» after «as a sorcery» is kept; Vengeance Mission asks for one target', () => {
+  const pa = run({}, 'let X26_ACTKEY = 0; let parseAct = l => ({ ops: [{ k: "untapT" }], cond: /sorcery/.test(l) ? { sorcery: true } : {}, t: l });\n' + slice('{ const _pa31 = parseAct;', '// «target opponent loses 1 life; 2 instead') + '\nreturn parseAct;');
+  const r = pa('{1}{w}: untap target creature. activate only as a sorcery and only once each turn');
+  assert.equal(r.x26c.once, 'turn'); assert.equal(r.cond.sorcery, true); assert.match(r.t, /activate only as a sorcery\.$/);
+  assert.equal(pa('{1}: draw a card').x26c, undefined);
+  assert.ok(html.includes("that player loses 2 life instead if there are seven or more quest counters on ~'] = vm;"));
+});

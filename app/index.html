@@ -24469,6 +24469,17 @@ const L31_PEND = new Set(['Fated Return', 'Zurgo Stormrender', 'Leyline Dowser',
 // «spells you cast of the chosen type cost {1} less»
 { const _cl31t = eoeCostLess; eoeCostLess = function (c, s) { let n = _cl31t.apply(this, arguments) || 0; try { if (G && c && G.defs[c.n] && l29Any('l31ChLess')) for (const x of permsOf(s)) { const k = AB(x).l31ChLess; if (k && x.chosenType && isType(c, String(x.chosenType).toLowerCase())) n += k; } } catch (e) { console.error(e); } return n; }; }
 { const _el31t = eoeLine; eoeLine = function (a, l, PE) { const m = l29T(l).match(/^spells you cast of the chosen type cost \{(\d+)\} less to cast$/); if (m) return l31Flag(a, 'l31ChLess', +m[1]); return _el31t(a, l, PE); }; }
+// «activate only as a sorcery and only once each turn»: the second part was lost
+{ const _pa31 = parseAct; parseAct = function (l, raw) {
+  const t = typeof l === 'string' ? l : ''; const m = t.match(/^(.+?)\.? ?activate only (as a sorcery and only once each turn|once each turn and only as a sorcery|once each turn)\.?$/);
+  if (!m) return _pa31.apply(this, arguments);
+  const sorc = /sorcery/.test(m[2]); const r = _pa31.call(this, sorc ? `${m[1]}. activate only as a sorcery.` : t, raw); if (!r) return _pa31.call(this, t, raw);
+  if (!(r.x26c && r.x26c.once) && !(r.cond && r.cond.fxOnce) && !(r.ops || []).some(o => o.onceTurn)) { r.x26c = Object.assign({}, r.x26c, { once: 'turn' }); if (r.x26key == null) r.x26key = ++X26_ACTKEY; }
+  if (sorc) r.cond = Object.assign({}, r.cond, { sorcery: true }); return r;
+}; }
+// «target opponent loses 1 life; 2 instead if …»: one target, one amount
+{ const _am31v = l28Amt; l28Amt = function (q, ctx) { if (q && q.l31 === 'orMore') return cdOk(q.cnd, ctx) ? q.b : q.a; return _am31v.apply(this, arguments); }; }
+{ const vm = () => { const q = cdCond('there are seven or more quest counters on ~'); return q ? [{ k: 'l28P', opp: true, a: 'lose', q: { l31: 'orMore', cnd: q, a: 1, b: 2 } }] : null; }; L31_TWO['target opponent loses 1 life. that player loses 2 life instead if there are seven or more quest counters on ~'] = vm; L31_TWO['put a quest counter on ~. target opponent loses 1 life. that player loses 2 life instead if there are seven or more quest counters on ~'] = () => { const v = vm(); return v ? [{ k: 'selfCtrKind', kind: 'quest' }, ...v] : null; }; }
 // these sentences are read before the rest of the engine
 { const _pe31p = parseEffects; let dp = 0; parseEffects = function (s) {
   if (typeof s === 'string' && s.length < 420 && dp < 4) { let t = l31Pron(s.trim().replace(/\.$/, '')); { const w = t.match(L31_AW); if (w && !Object.prototype.hasOwnProperty.call(L31_TWO, t) && Object.prototype.hasOwnProperty.call(L31_TWO, w[1])) t = w[1]; } if (Object.prototype.hasOwnProperty.call(L31_TWO, t) || /^counter target spell with mana value \d|^target player (?:scries|creates) |^you get an emblem with "whenever you cast|^put a quest counter on ~\. create .+ instead$/.test(t)) { dp++; try { const r = l31Sent2(t, true); if (r && r.length) return r; } finally { dp--; } } }
