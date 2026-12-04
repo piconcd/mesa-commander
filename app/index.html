@@ -6204,7 +6204,7 @@ function renderChip() {
 
 /* ---------- preview ---------- */
 const FINE = matchMedia('(hover: hover) and (pointer: fine)').matches;
-const fineFor = () => ME ? PSET[ME].fine !== false : FINE;
+const fineFor = () => (PSET[ME] && PSET[ME].fine != null) ? PSET[ME].fine !== false : FINE;
 function showPreview(defKey, x) {
   const d = G && G.defs[defKey]; const el = $('#preview');
   if (!d || !FINE) { el.hidden = true; return; }
@@ -24651,6 +24651,172 @@ l32Op('l32AttEq', 'Puedes anexarle un equipo tuyo', function (op, ctx) { const c
 // they need rules the engine does not have yet
 for (const n of ['H.M.S. Bounty, Unlikely Timeship', 'Heartwood Crafter', 'Warrior\'s Blades', 'Room of Refuge', 'Supper for Spiders', 'Raft Security Officer', 'Hydraulic Helper', 'Brush Off', 'Tablet of Discovery', 'Ark of Hunger', 'Glen Elendra\'s Answer', 'Swat Away', 'Hama, the Bloodbender', 'Iroh, Tea Master', 'Requiem Monolith', 'Xu-Ifit, Osteoharmonist', 'Close Encounter', 'Tapestry Warden', 'The Dominion Bracelet']) L31_PEND.add(n);
 { const v = EOE_TGT.l31Excess.valid, tg = EOE_TGT.l31Excess.target; EOE_TGT.l31Excess = { valid: (op, ctx, x) => v(Object.assign({}, op, { n: op.n != null ? op.n : 1 }), ctx, x), target: (op, ctx) => tg(Object.assign({}, op, { n: op.n != null ? op.n : l28Amt(op.q, ctx) || 1 }), ctx) }; const t0 = XTEXT.l31Excess; XTEXT.l31Excess = op => (op.n != null ? t0(op) : 'X de daño; el exceso cuenta'); }
+
+/* =====================================================================
+   Tanda 33: phone view. Only one table at a time (tabs with every player), your hand and your buttons always
+   at the bottom, it follows the turn by itself, and it is played with the phone on its side.
+   It only changes what this screen shows: the game, the server and the voice are the same.
+   ===================================================================== */
+const MOB = { on: false, view: null, manual: false, lastAct: null, follow: true, ob: null };
+const MOB_CSS = `
+body.mob{overflow:hidden}
+body.mob .app{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.mob .topbar{flex:0 0 auto;min-height:0;padding:3px 8px;gap:6px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+body.mob .topbar::-webkit-scrollbar{display:none}
+body.mob .topbar>*{flex:0 0 auto}
+body.mob .topbar .brand{font-size:15px;white-space:nowrap}
+body.mob .topbar .brand small,body.mob #dbchip,body.mob #netchip span{display:none}
+body.mob .topbar .btn{padding:3px 8px;font-size:12px;min-height:0}
+body.mob .topbar .btn kbd{display:none}
+body.mob .table{flex:1 1 auto;min-height:0;display:grid!important;grid-template-columns:minmax(0,1fr) 148px;grid-template-rows:auto minmax(0,1fr) auto;gap:4px 6px;padding:4px 6px calc(4px + env(safe-area-inset-bottom));overflow:hidden}
+body.mob #mobtabs{grid-column:1/-1;grid-row:1;display:flex;gap:4px;min-width:0}
+body.mob #opps,body.mob #me{grid-column:1;grid-row:2;min-height:0;overflow:hidden;display:block}
+body.mob #opps .seat{display:none}
+body.mob #opps .seat.mob-on{display:flex}
+body.mob.mob-opp #me,body.mob:not(.mob-opp) #opps{display:none}
+body.mob .seat{height:100%;min-height:0;margin:0;--cw:46px;display:flex;flex-direction:column;overflow:hidden}
+body.mob .seat .seat-b{max-height:none;flex:1 1 0;min-height:0;overflow:auto}
+body.mob .seat-h{padding:3px 8px;gap:2px 8px;flex-wrap:wrap}
+body.mob .seat-h .who span{display:none}
+body.mob .seat-h .stats{font-size:11px;gap:2px 8px}
+body.mob .seat-h .life{font-size:18px;padding:1px 8px;min-width:0}
+body.mob .bfhint{font-size:12px;padding:10px}
+body.mob #hand{display:contents}
+body.mob #hand .turnbar{grid-column:2;grid-row:2;flex-direction:column;align-items:stretch;flex-wrap:nowrap;overflow:auto;padding:5px;gap:5px;margin:0;border-left-width:1px;font-size:12px}
+body.mob #hand .turnbar .btn{width:100%;justify-content:center;padding:6px 4px;font-size:13px}
+body.mob #hand .turnbar .btn kbd{display:none}
+body.mob #hand .turnbar .tb-who{font-size:14px;white-space:normal;line-height:1.15}
+body.mob #hand .turnbar .tb-who b{font-size:15px}
+body.mob #hand .turnbar .tb-warn,body.mob #hand .turnbar .tb-hint{font-size:12px;white-space:normal}
+body.mob #hand .tb-ph{flex-wrap:wrap}
+body.mob #hand .tb-ph span{padding:2px 4px;font-size:9.5px}
+body.mob #hand .mull{grid-column:1/-1;grid-row:2;align-self:end;z-index:5}
+body.mob #hand .handwrap{grid-column:1/-1;grid-row:3;flex-direction:row!important;align-items:center!important;gap:6px;padding:4px 6px;--cw:52px;min-height:0;overflow:hidden}
+body.mob #hand .piles{flex:0 0 auto;gap:4px;--cw:34px}
+body.mob #hand .pilebox{font-size:9px;min-width:0}
+body.mob #hand .pilebox .pc{width:30px;height:38px;font-size:13px}
+body.mob #hand .handlbl{display:none}
+body.mob #hand .handcards{flex:1 1 auto;display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:4px;padding-bottom:2px;min-width:0}
+body.mob #hand .handcards .card{flex:0 0 auto}
+body.mob #side{position:fixed!important;top:0;right:0;bottom:0;width:min(330px,80vw)!important;max-width:none;z-index:60;transform:translateX(105%);visibility:hidden;background:var(--mat);border-left:1px solid var(--line2);padding:8px;overflow:auto;transition:transform .15s}
+body.mob.mob-log #side{transform:none;visibility:visible}
+body.mob #side .logp{max-height:none}
+body.mob #sidetab,body.mob #sidehot,body.mob #pinside,body.mob #preview{display:none!important}
+body.mob #tbanner{position:fixed;left:50%;top:2px;transform:translateX(-50%);z-index:58;max-width:94vw;font-size:12px}
+body.mob #menu{left:50%!important;top:50%!important;transform:translate(-50%,-50%);width:min(560px,94vw);min-width:0;max-width:none;max-height:92dvh;font-size:15px;display:grid;grid-template-columns:auto minmax(0,1fr);grid-auto-rows:min-content;column-gap:10px;align-content:start}
+body.mob #menu>*{grid-column:2}
+body.mob #menu .mprev{grid-column:1;grid-row:1/span 60;width:min(190px,calc((92dvh - 24px) * .716),36vw);margin:0}
+body.mob #menu .mprev .card{width:100%!important;height:auto!important;--cw:100%;overflow:hidden}
+body.mob #menu .mprev img{width:100%!important;height:auto!important;max-height:calc(92dvh - 24px);object-fit:contain;display:block}
+body.mob #menu [data-mi]{padding:9px 10px;min-height:40px}
+body.mob .bfhint{display:none}
+body.mob #modal .mbox,body.mob .modal .mbox{max-height:94dvh;max-width:96vw}
+body.mob #toasts{bottom:auto;top:40px}
+#mobtabs{display:none}
+.mobtab{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:5px;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:var(--mat2);color:var(--dim);padding:3px 6px;font-size:12px;white-space:nowrap;overflow:hidden;cursor:pointer}
+.mobtab b{overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.mobtab .ml{font-weight:700;color:var(--ink)}
+.mobtab .mh{opacity:.75}
+.mobtab.on{border-color:var(--brass);background:#d2a24c22;color:var(--ink)}
+.mobtab.act{box-shadow:inset 0 -3px 0 var(--brass)}
+.mobtab.dead{opacity:.45;text-decoration:line-through}
+.mobtab.ping{animation:mobping .9s 2}
+@keyframes mobping{50%{background:#d2a24c55}}
+.mobx{flex:0 0 auto;border:1px solid var(--line2);border-radius:7px;background:var(--mat2);color:var(--ink);padding:3px 8px;font-size:12px;cursor:pointer;white-space:nowrap}
+.mobx.on{border-color:var(--brass);color:var(--brass2)}
+#mobback{display:none}
+body.mob.mob-opp #mobback{display:inline-flex}
+#mobrot{display:none}
+@media (orientation:portrait){body.mob #mobrot{display:flex;position:fixed;inset:0;z-index:300;background:#0d1118f2;color:#f3e9d2;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;font-size:18px}}
+#mobrot .ph{width:64px;height:104px;border:3px solid #d2a24c;border-radius:12px;animation:mobturn 1.6s ease-in-out infinite}
+@keyframes mobturn{0%,25%{transform:rotate(0)}60%,100%{transform:rotate(90deg)}}
+`;
+function mobStyle() { if (document.getElementById('mobcss')) return; const st = document.createElement('style'); st.id = 'mobcss'; st.textContent = MOB_CSS; document.head.appendChild(st); }
+function mobBuild() {
+  mobStyle();
+  const tb = document.querySelector('.topbar');
+  if (tb && !document.getElementById('mobbtn')) { const b = document.createElement('button'); b.className = 'btn'; b.id = 'mobbtn'; b.title = 'Vista para móvil: una mesa cada vez, tu mano siempre abajo y el móvil en horizontal'; b.textContent = 'Vista móvil'; const sp = tb.querySelector('.sp'); tb.insertBefore(b, sp ? sp.nextSibling : null); b.addEventListener('click', e => { e.stopPropagation(); mobSet(!MOB.on, true); }); }
+  if (tb && !document.getElementById('mobfull')) { const b = document.createElement('button'); b.className = 'btn'; b.id = 'mobfull'; b.textContent = 'Pantalla completa'; b.hidden = true; b.title = 'Ocupa toda la pantalla y deja el móvil en horizontal'; tb.insertBefore(b, document.getElementById('mobbtn')); b.addEventListener('click', e => { e.stopPropagation(); mobFull(); }); }
+  const tbl = document.querySelector('main.table');
+  if (tbl && !document.getElementById('mobtabs')) { const d = document.createElement('div'); d.id = 'mobtabs'; d.className = 'mob-ui'; tbl.insertBefore(d, tbl.firstChild); d.addEventListener('click', mobTabClick); }
+  if (!document.getElementById('mobrot')) { const r = document.createElement('div'); r.id = 'mobrot'; r.className = 'mob-ui'; r.innerHTML = '<div class="ph"></div><div><b>Gira el móvil</b><br>La mesa se juega en horizontal.</div><button class="btn" data-mobrot="off">Salir de la vista móvil</button>'; document.body.appendChild(r); r.addEventListener('click', e => { if (e.target.closest('[data-mobrot]')) mobSet(false, true); }); }
+  for (const id of ['opps', 'me']) { const el = document.getElementById(id); if (el && !el._mobOb) { el._mobOb = new MutationObserver(() => mobRefresh()); el._mobOb.observe(el, { childList: true }); } }
+  document.addEventListener('click', e => { if (MOB.on && document.body.classList.contains('mob-log') && !e.target.closest('#side,#mobtabs')) document.body.classList.remove('mob-log'); }, true);
+}
+function mobSet(on, user) {
+  MOB.on = !!on; document.body.classList.toggle('mob', MOB.on);
+  if (user) { try { localStorage.setItem('mpc.mob', MOB.on ? '1' : '0'); } catch (e) { void e; } }
+  const b = document.getElementById('mobbtn'); if (b) { b.classList.toggle('on', MOB.on); b.textContent = MOB.on ? 'Vista ordenador' : 'Vista móvil'; }
+  const f = document.getElementById('mobfull'); if (f) f.hidden = !MOB.on || !document.documentElement.requestFullscreen;
+  if (!MOB.on) document.body.classList.remove('mob-opp', 'mob-log');
+  MOB.view = null; MOB.manual = false; mobRefresh();
+}
+function mobFull() {
+  const el = document.documentElement;
+  const lock = () => { try { const o = screen.orientation; if (o && o.lock) o.lock('landscape').catch(() => {}); } catch (e) { void e; } };
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+  if (el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(lock).catch(() => {});
+}
+// the players, read from what is on the screen (it is the same with the server and without it)
+function mobSeats() {
+  const out = [];
+  for (const el of document.querySelectorAll('#me .seat[data-seat], #opps .seat[data-seat]')) {
+    const s = +el.dataset.seat; const me = !!el.closest('#me'); const nm = el.querySelector('.who b'); const lf = el.querySelector('[data-life]'); const st = el.querySelector('.stats span');
+    out.push({ s, me, el, name: me ? 'Tú' : (nm ? nm.textContent.trim() : 'J' + s), life: lf ? lf.textContent.trim() : '', hand: st ? (st.textContent.match(/\d+/) || [''])[0] : '', active: el.classList.contains('active'), dead: el.classList.contains('dead'), color: nm ? nm.style.color : '' });
+  }
+  return out;
+}
+function mobRefresh() {
+  if (!MOB.on) return;
+  const seats = mobSeats(); if (!seats.length) return;
+  const me = seats.find(x => x.me); const act = seats.find(x => x.active);
+  // follow the turn: when the turn changes, show whose turn it is (and yours when it is yours)
+  const actS = act ? act.s : null;
+  if (actS !== MOB.lastAct) { MOB.lastAct = actS; if (MOB.follow) { MOB.manual = false; MOB.view = actS; } }
+  if (!MOB.manual && MOB.follow && actS != null) MOB.view = actS;
+  if (MOB.view == null || !seats.some(x => x.s === MOB.view)) MOB.view = me ? me.s : seats[0].s;
+  // something is asked of you or you are choosing a target: your table, unless you went to look at another one
+  if (!MOB.manual && (mobNeedsMe() || document.querySelector('#hand .mull'))) MOB.view = me ? me.s : MOB.view;
+  const opp = !(me && MOB.view === me.s);
+  document.body.classList.toggle('mob-opp', opp);
+  for (const x of seats) if (!x.me) x.el.classList.toggle('mob-on', x.s === MOB.view);
+  requestAnimationFrame(() => { try { mobFit(); } catch (e) { void e; } });
+  const tabs = document.getElementById('mobtabs');
+  if (tabs) {
+    const order = me ? [me, ...seats.filter(x => !x.me)] : seats;
+    tabs.innerHTML = order.map(x => `<button class="mobtab${x.s === MOB.view ? ' on' : ''}${x.active ? ' act' : ''}${x.dead ? ' dead' : ''}" data-mobseat="${x.s}" title="${esc(x.name)}"><b style="color:${x.me ? '' : x.color}">${esc(x.name)}</b><span class="ml">${esc(x.life)}</span>${x.me ? '' : `<span class="mh">✋${esc(x.hand)}</span>`}</button>`).join('')
+      + `<button class="mobx" id="mobback" data-mobseat="${me ? me.s : ''}">Mi mesa</button><button class="mobx${MOB.follow ? ' on' : ''}" data-mobfollow="1" title="Cuando juega otro, ves su mesa; vuelves a la tuya cuando te toca">Seguir turno</button><button class="mobx" data-moblog="1">Registro</button>`;
+  }
+}
+function mobNeedsMe() {
+  const tb = document.getElementById('tbanner'); if (tb && !tb.hidden) return false;
+  const turn = document.querySelector('#hand .turnbar'); if (turn && turn.querySelector('.tb-warn')) return true;
+  return false;
+}
+function mobTabClick(e) {
+  const t = e.target.closest('[data-mobseat],[data-mobfollow],[data-moblog]'); if (!t) return; e.stopPropagation();
+  if (t.dataset.moblog) { document.body.classList.toggle('mob-log'); return; }
+  if (t.dataset.mobfollow) { MOB.follow = !MOB.follow; MOB.manual = !MOB.follow; mobRefresh(); return; }
+  const s = +t.dataset.mobseat; if (Number.isNaN(s)) return;
+  const me = mobSeats().find(x => x.me); MOB.view = s; MOB.manual = !(me && me.s === s); mobRefresh();
+}
+// the visible table: cards as big as they fit
+function mobFit() {
+  if (!MOB.on) return;
+  const seat = document.querySelector(document.body.classList.contains('mob-opp') ? '#opps .seat.mob-on' : '#me .seat'); if (!seat) return;
+  const b = seat.querySelector('.seat-b'); if (!b || !b.clientHeight) return;
+  const fits = cw => { seat.style.setProperty('--cw', cw + 'px'); return b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1; };
+  let lo = 30, hi = 96; if (!fits(lo)) return; while (hi - lo > 2) { const m = (lo + hi) >> 1; if (fits(m)) lo = m; else hi = m; } fits(lo);
+}
+{ const _fs33 = fitSeats; fitSeats = function () { if (MOB.on) { try { mobFit(); } catch (e) { console.error(e); } return; } return _fs33.apply(this, arguments); }; }
+{ const _na33 = netApplyRegions; netApplyRegions = function (r) { const x = _na33.apply(this, arguments); try { if (MOB.on && (r.opps || r.me || r.hand)) { mobRefresh(); mobFit(); } } catch (e) { console.error(e); } return x; }; }
+addEventListener('resize', () => { if (MOB.on) { mobRefresh(); mobFit(); } });
+// these buttons belong to this screen: they are not sent to the server as plays
+{ const _nl33 = netIsLocal; netIsLocal = function (t) { return _nl33.apply(this, arguments) || !!(t && t.closest && t.closest('.mob-ui,#mobbtn,#mobfull')); }; }
+// after each drawing of the table
+{ const _rn33 = renderNow; renderNow = function () { const r = _rn33.apply(this, arguments); try { if (MOB.on) mobRefresh(); } catch (e) { console.error(e); } return r; }; }
+function mobAuto() { let v = null; try { v = localStorage.getItem('mpc.mob'); } catch (e) { void e; } if (v === '1') return true; if (v === '0') return false; const small = Math.min(screen.width || 9999, screen.height || 9999) <= 600; return small && matchMedia('(pointer: coarse)').matches; }
+try { mobBuild(); mobSet(mobAuto(), false); } catch (e) { console.error('vista móvil', e); }
 </script>
 
 <script src="/config.js"></script>
