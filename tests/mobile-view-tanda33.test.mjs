@@ -75,3 +75,9 @@ test('one tap shows only the card; holding it opens its menu; choosing a target,
   assert.match(t, /if \(netClientOn\(\)\) \{ const m = netDescribe\(ce\) \|\| \{\}; m\.type = 'contextmenu';/, 'with the server, the menu comes from the server');
   assert.match(t, /if \(!MOB\.on \|\| e\.pointerType === 'mouse'/, 'with the mouse nothing changes');
 });
+
+test('the «Menú» button opens over the table in the phone view (the top bar cut it before)', () => {
+  const css = slice('const MOB_CSS = `', '`;');
+  assert.match(css, /body\.mob \.tmenu-pop\{position:fixed;top:var\(--mobtb,40px\);right:8px;left:auto;z-index:150;max-height:calc\(100dvh - var\(--mobtb,40px\) - 8px\);overflow-y:auto/);
+  assert.match(slice('function mobRefresh()', '\nfunction mobNeedsMe()'), /setProperty\('--mobtb', Math\.round\(tb\.getBoundingClientRect\(\)\.bottom \+ 4\) \+ 'px'\)/);
+});

@@ -24664,6 +24664,8 @@ body.mob .app{height:100dvh;min-height:0;display:flex;flex-direction:column;over
 body.mob .topbar{flex:0 0 auto;min-height:0;padding:3px 8px;gap:6px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 body.mob .topbar::-webkit-scrollbar{display:none}
 body.mob .topbar>*{flex:0 0 auto}
+body.mob .tmenu-pop{position:fixed;top:var(--mobtb,40px);right:8px;left:auto;z-index:150;max-height:calc(100dvh - var(--mobtb,40px) - 8px);overflow-y:auto;min-width:240px}
+body.mob .tmenu-pop .btn{padding:9px 12px;font-size:14px}
 body.mob .topbar .brand{font-size:15px;white-space:nowrap}
 body.mob .topbar .brand small,body.mob #dbchip,body.mob #netchip span{display:none}
 body.mob .topbar .btn{padding:3px 8px;font-size:12px;min-height:0}
@@ -24768,6 +24770,7 @@ function mobSeats() {
 }
 function mobRefresh() {
   if (!MOB.on) return;
+  { const tb = document.querySelector('.topbar'); if (tb) document.documentElement.style.setProperty('--mobtb', Math.round(tb.getBoundingClientRect().bottom + 4) + 'px'); }
   const seats = mobSeats(); if (!seats.length) return;
   const me = seats.find(x => x.me); const act = seats.find(x => x.active);
   // follow the turn: when the turn changes, show whose turn it is (and yours when it is yours)
