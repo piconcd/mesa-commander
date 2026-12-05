@@ -24713,7 +24713,9 @@ body.mob #menu .mprev img{width:100%!important;height:auto!important;max-height:
 body.mob #menu [data-mi]{padding:9px 10px;min-height:40px}
 body.mob .bfhint{display:none}
 body.mob #modal .mbox,body.mob .modal .mbox{max-height:94dvh;max-width:96vw}
-body.mob #toasts{bottom:auto;top:40px}
+body.mob #toasts{top:auto!important;bottom:100px;left:8px!important;right:auto!important;transform:none!important;align-items:flex-start;width:min(330px,46vw);z-index:70}
+body.mob #toasts>*{font-size:12px;max-width:100%;zoom:.8}
+body.mob #toasts .card{--cw:34px}
 #mobtabs{display:none}
 .mobtab{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:5px;justify-content:center;border:1px solid var(--line2);border-radius:7px;background:var(--mat2);color:var(--dim);padding:3px 6px;font-size:12px;white-space:nowrap;overflow:hidden;cursor:pointer}
 .mobtab b{overflow:hidden;text-overflow:ellipsis;font-weight:600}
@@ -24889,6 +24891,16 @@ body.mob #opps [data-cid],body.mob #me [data-cid],body.mob #hand [data-cid]{-web
 #mobzoom .zc img{width:100%;height:100%;object-fit:contain;display:block}
 #mobzoom .zc .tf{width:100%;height:100%}
 #mobzoom .zh{color:#cfc6b2;font-size:13px;max-width:180px;line-height:1.4}
+body.mob #reveal{padding:6px}
+body.mob #reveal .rv{display:grid;grid-template-columns:auto minmax(200px,1fr);align-items:center;justify-items:center;column-gap:18px;row-gap:8px;padding:10px 16px;max-width:96vw;max-height:96dvh}
+body.mob #reveal .rv>*{grid-column:2}
+body.mob #reveal .rv:not(:has(.rvcards))>*{grid-column:1/-1}
+body.mob #reveal .rv h2{font-size:18px}
+body.mob #reveal .rv .acts{flex-wrap:wrap;gap:6px}
+body.mob #reveal .rv .acts kbd{display:none}
+body.mob #reveal .rvcards{grid-column:1;grid-row:1/span 12;flex-wrap:nowrap;max-width:62vw;overflow-x:auto;--cw:min(250px, calc((96dvh - 34px) * .716))}
+body.mob #reveal .rvcards.many{--cw:min(160px, calc((96dvh - 60px) * .716))}
+body.mob #reveal .rvc [data-cid]{cursor:zoom-in}
 `;
 const mobDef = n => (typeof G !== 'undefined' && G && G.defs && G.defs[n]) || (NET.defs && NET.defs[n]) || null;
 // does this touch choose something? then it is a normal click
@@ -24906,25 +24918,26 @@ function mobZoom(ce) {
   let z = document.getElementById('mobzoom'); if (!z) { z = document.createElement('div'); z.id = 'mobzoom'; z.className = 'mob-ui'; document.body.appendChild(z); z.addEventListener('click', e => { e.stopPropagation(); if (Date.now() - (+z.dataset.t || 0) > 450) z.remove(); }); }
   z.dataset.t = Date.now();
   const h = Math.min(innerHeight * 0.94, 560), w = Math.round(h * 63 / 88);
-  z.innerHTML = `<div class="zc" style="width:${w}px;height:${Math.round(h)}px"><div class="card" style="--cw:${w}px">${inner}</div></div><div class="zh">Toca para cerrar.<br>Mantén pulsada la carta para ver sus opciones.</div>`;
+  const rv = !!ce.closest('#reveal');
+  z.innerHTML = `<div class="zc" style="width:${w}px;height:${Math.round(h)}px"><div class="card" style="--cw:${w}px">${inner}</div></div><div class="zh">Toca para cerrar.${rv ? '' : '<br>Mantén pulsada la carta para ver sus opciones.'}</div>`;
 }
 function mobMenu(ce, x, y) {
   if (netClientOn()) { const m = netDescribe(ce) || {}; m.type = 'contextmenu'; m.x = x; m.y = y; NET.ptr = { x, y, rect: ce.getBoundingClientRect() }; NET.menuPtr++; netSend(m); return; }
   ce.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
 }
-const mobTCard = t => (t && t.closest ? t.closest('#opps [data-cid], #me [data-cid], #hand [data-cid]') : null);
+const mobTCard = t => (t && t.closest ? t.closest('#opps [data-cid], #me [data-cid], #hand [data-cid], #reveal .rvc [data-cid]') : null);
 document.addEventListener('pointerdown', e => {
   if (!MOB.on || e.pointerType === 'mouse' || !e.isPrimary) return;
-  const ce = mobTCard(e.target); if (!ce || ce.closest('#modal,#menu,#reveal')) return;
-  clearTimeout(MOBT.timer); MOBT.st = { id: e.pointerId, x: e.clientX, y: e.clientY, ce, long: false };
-  MOBT.timer = setTimeout(() => { const st = MOBT.st; if (!st || MOBD.st && MOBD.st.drag) return; st.long = true; MOBT.eatClick = Date.now() + 900; MOBT.eatMenu = Date.now() + 1500; try { if (navigator.vibrate) navigator.vibrate(15); } catch (err) { void err; } mobMenu(st.ce, st.x, st.y); }, 480);
+  const ce = mobTCard(e.target); if (!ce || ce.closest('#modal,#menu')) return;
+  clearTimeout(MOBT.timer); MOBT.st = { id: e.pointerId, x: e.clientX, y: e.clientY, ce, long: false, rv: !!ce.closest('#reveal') };
+  MOBT.timer = setTimeout(() => { const st = MOBT.st; if (!st || st.rv || MOBD.st && MOBD.st.drag) return; st.long = true; MOBT.eatClick = Date.now() + 900; MOBT.eatMenu = Date.now() + 1500; try { if (navigator.vibrate) navigator.vibrate(15); } catch (err) { void err; } mobMenu(st.ce, st.x, st.y); }, 480);
 }, true);
 document.addEventListener('pointermove', e => { const st = MOBT.st; if (st && e.pointerId === st.id && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) { clearTimeout(MOBT.timer); MOBT.st = null; } }, true);
 document.addEventListener('pointercancel', e => { if (MOBT.st && e.pointerId === MOBT.st.id) { clearTimeout(MOBT.timer); MOBT.st = null; } }, true);
 document.addEventListener('pointerup', e => {
   const st = MOBT.st; if (!st || e.pointerId !== st.id) return; clearTimeout(MOBT.timer); MOBT.st = null;
   if (st.long || (MOBD.st && MOBD.st.drag) || MOBD.eat) return;
-  if (mobTapIsChoice(st.ce)) return; // a target, an attacker, the mulligan: the normal click
+  if (!st.rv && mobTapIsChoice(st.ce)) return; // a target, an attacker, the mulligan: the normal click
   MOBT.eatClick = Date.now() + 700; mobZoom(st.ce);
 }, true);
 // the click of a tap that showed the card, or of a long press, does nothing else (and is not sent to the server)

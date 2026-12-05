@@ -81,3 +81,12 @@ test('the «Menú» button opens over the table in the phone view (the top bar c
   assert.match(css, /body\.mob \.tmenu-pop\{position:fixed;top:var\(--mobtb,40px\);right:8px;left:auto;z-index:150;max-height:calc\(100dvh - var\(--mobtb,40px\) - 8px\);overflow-y:auto/);
   assert.match(slice('function mobRefresh()', '\nfunction mobNeedsMe()'), /setProperty\('--mobtb', Math\.round\(tb\.getBoundingClientRect\(\)\.bottom \+ 4\) \+ 'px'\)/);
 });
+
+test('the window of a play (step by step): in the phone the card is big on the left and one tap enlarges it', () => {
+  const t = slice('const MOBT_CSS = `', '`;');
+  assert.match(t, /body\.mob #reveal \.rv\{display:grid;grid-template-columns:auto minmax\(200px,1fr\)/);
+  assert.match(t, /body\.mob #reveal \.rvcards\{grid-column:1;grid-row:1\/span 12;[^}]*--cw:min\(250px, calc\(\(96dvh - 34px\) \* \.716\)\)\}/);
+  assert.match(html, /const mobTCard = t => \(t && t\.closest \? t\.closest\('#opps \[data-cid\], #me \[data-cid\], #hand \[data-cid\], #reveal \.rvc \[data-cid\]'\) : null\);/);
+  assert.match(html, /if \(!st \|\| st\.rv \|\| MOBD\.st && MOBD\.st\.drag\) return;/, 'holding it there opens no menu');
+  assert.match(slice('const MOB_CSS = `', '`;'), /body\.mob #toasts\{[^}]*z-index:70\}/, 'the notices go under the window');
+});
