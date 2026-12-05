@@ -24817,6 +24817,118 @@ addEventListener('resize', () => { if (MOB.on) { mobRefresh(); mobFit(); } });
 { const _rn33 = renderNow; renderNow = function () { const r = _rn33.apply(this, arguments); try { if (MOB.on) mobRefresh(); } catch (e) { console.error(e); } return r; }; }
 function mobAuto() { let v = null; try { v = localStorage.getItem('mpc.mob'); } catch (e) { void e; } if (v === '1') return true; if (v === '0') return false; const small = Math.min(screen.width || 9999, screen.height || 9999) <= 600; return small && matchMedia('(pointer: coarse)').matches; }
 try { mobBuild(); mobSet(mobAuto(), false); } catch (e) { console.error('vista móvil', e); }
+/* ---------- dragging cards with the finger (phone view) ----------
+   Upwards from the hand picks the card up; sideways keeps scrolling the hand. It is dropped where the computer drops it:
+   on your table it is played (paying), on the graveyard, the exile or the library it goes there, on the hand it is moved. */
+const MOBD = { st: null, ghost: null, zone: null, eat: false };
+const MOBD_CSS = `
+body.mob #hand .handcards,body.mob #hand .handcards .card{touch-action:pan-x}
+#mobghost{position:fixed;z-index:400;pointer-events:none;width:72px;transform:translate(-50%,-70%) rotate(-4deg);opacity:.92;filter:drop-shadow(0 8px 14px #000a)}
+#mobghost .card{width:72px;--cw:72px}
+#mobdrophint{position:fixed;z-index:399;left:50%;top:42px;transform:translateX(-50%);background:#1d2330f2;border:1px solid var(--brass);color:#f3e9d2;border-radius:8px;padding:4px 12px;font-size:13px;pointer-events:none}
+body.mob .seat.dropok,body.mob .pilebox.dropok{outline:3px dashed var(--brass);outline-offset:-3px}
+`;
+function mobDZone(x, y) {
+  const el = document.elementFromPoint(x, y); let z = el && el.closest ? el.closest('[data-drop]') : null; if (!z) return null;
+  // looking at another player's table: your card is still played on yours
+  if (z.classList.contains('seat') && z.closest('#opps') && MOBD.st && MOBD.st.mine) { const m = document.querySelector('#me .seat[data-drop="bf"]'); if (m) z = m; }
+  return z;
+}
+function mobDLabel(z) { if (!z) return 'Suelta en tu mesa para jugarla'; const d = z.dataset.drop; return d === 'bf' ? 'Suelta: jugar la carta' : d === 'gy' ? 'Suelta: al cementerio' : d === 'exile' ? 'Suelta: al exilio' : d === 'lib' ? 'Suelta: encima de la biblioteca' : d === 'hand' ? 'Suelta: mover en la mano' : d === 'cmdz' ? 'Suelta: a la zona de mando' : 'Suelta aquí'; }
+function mobDEnd() { if (MOBD.ghost) MOBD.ghost.remove(); MOBD.ghost = null; const h = document.getElementById('mobdrophint'); if (h) h.remove(); document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); MOBD.st = null; MOBD.zone = null; }
+function mobDDrop(z, cid, x) {
+  if (netClientOn()) {
+    const m = netDescribe(z); if (!m) return; m.type = 'drop'; m.cid = cid;
+    if (z.closest('#hand') && typeof handSlot === 'function') { const sl = handSlot(x, cid); m.before = sl.before; }
+    netSend(m); return;
+  }
+  dragId = cid; let ev; try { ev = new DragEvent('drop', { bubbles: true, cancelable: true, clientX: x }); } catch (e) { ev = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: x }); }
+  z.dispatchEvent(ev); dragId = null;
+}
+document.addEventListener('pointerdown', e => {
+  if (!MOB.on || e.pointerType === 'mouse' || !e.isPrimary) return;
+  const ce = e.target.closest && e.target.closest('#hand [data-cid][draggable="true"]'); if (!ce) return;
+  MOBD.st = { id: e.pointerId, x: e.clientX, y: e.clientY, cid: +ce.dataset.cid, el: ce, drag: false, mine: true };
+}, true);
+document.addEventListener('pointermove', e => {
+  const st = MOBD.st; if (!st || e.pointerId !== st.id) return;
+  const dx = e.clientX - st.x, dy = e.clientY - st.y;
+  if (!st.drag) {
+    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) { MOBD.st = null; return; } // scrolling the hand
+    if (dy > -14 || Math.abs(dy) < Math.abs(dx)) return;
+    st.drag = true; const g = document.createElement('div'); g.id = 'mobghost'; g.className = 'mob-ui'; g.innerHTML = st.el.outerHTML; MOBD.ghost = g; document.body.appendChild(g);
+    const h = document.createElement('div'); h.id = 'mobdrophint'; h.className = 'mob-ui'; document.body.appendChild(h);
+    try { closeMenu(); } catch (err) { void err; }
+  }
+  e.preventDefault();
+  MOBD.ghost.style.left = e.clientX + 'px'; MOBD.ghost.style.top = e.clientY + 'px';
+  const z = mobDZone(e.clientX, e.clientY);
+  if (z !== MOBD.zone) { document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); if (z) z.classList.add('dropok'); MOBD.zone = z; const h = document.getElementById('mobdrophint'); if (h) h.textContent = mobDLabel(z); }
+}, { capture: true, passive: false });
+document.addEventListener('pointerup', e => {
+  const st = MOBD.st; if (!st || e.pointerId !== st.id) return;
+  if (!st.drag) { MOBD.st = null; return; }
+  const z = mobDZone(e.clientX, e.clientY); const cid = st.cid; mobDEnd(); MOBD.eat = true; setTimeout(() => { MOBD.eat = false; }, 400);
+  if (z) { try { mobDDrop(z, cid, e.clientX); } catch (err) { console.error(err); } }
+}, true);
+document.addEventListener('pointercancel', e => { if (MOBD.st && e.pointerId === MOBD.st.id) mobDEnd(); }, true);
+// the tap that ends a drag does not open the card's menu
+document.addEventListener('click', e => { if (MOBD.eat) { MOBD.eat = false; e.stopPropagation(); e.preventDefault(); } }, true);
+{ const st = document.createElement('style'); st.id = 'mobdragcss'; st.textContent = MOBD_CSS; document.head.appendChild(st); }
+/* ---------- touching a card (phone view): one tap shows only the card, holding it opens its menu (the right button) ----------
+   When the touch chooses something (a target, an attacker, the cards of the mulligan) it does what it did before. */
+const MOBT = { st: null, timer: null, eatClick: 0, eatMenu: 0, local: 0 };
+const MOBT_CSS = `
+body.mob #opps [data-cid],body.mob #me [data-cid],body.mob #hand [data-cid]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#mobzoom{position:fixed;inset:0;z-index:380;background:#05070bd9;display:flex;align-items:center;justify-content:center;gap:16px;padding:8px}
+#mobzoom .zc{position:relative;flex:0 0 auto;border-radius:12px;overflow:hidden;box-shadow:0 10px 30px #000c}
+#mobzoom .zc>.card{width:100%;height:100%;margin:0}
+#mobzoom .zc img{width:100%;height:100%;object-fit:contain;display:block}
+#mobzoom .zc .tf{width:100%;height:100%}
+#mobzoom .zh{color:#cfc6b2;font-size:13px;max-width:180px;line-height:1.4}
+`;
+const mobDef = n => (typeof G !== 'undefined' && G && G.defs && G.defs[n]) || (NET.defs && NET.defs[n]) || null;
+// does this touch choose something? then it is a normal click
+function mobTapIsChoice(ce) {
+  if (ce.classList.contains('tgt')) return true;
+  const tb = document.getElementById('tbanner'); if (tb && !tb.hidden) return true;
+  if (document.querySelector('#hand .turnbar [data-act="atkto"]') && ce.closest('#me')) return true;
+  if (document.querySelector('#hand .mull') && ce.closest('#hand')) return true;
+  return false;
+}
+function mobZoom(ce) {
+  const n = ce.dataset.n, d = n && mobDef(n); let inner = '';
+  if (d) inner = (d.imgL || d.img) && !BADIMG.has(d.imgL || d.img) ? `<img src="${esc(d.imgL || d.img)}" alt="${esc(d.name)}">` : textFrame(d);
+  else { const im = ce.querySelector('img'); inner = im ? `<img src="${esc(im.getAttribute('src'))}" alt="">` : ce.innerHTML; }
+  let z = document.getElementById('mobzoom'); if (!z) { z = document.createElement('div'); z.id = 'mobzoom'; z.className = 'mob-ui'; document.body.appendChild(z); z.addEventListener('click', e => { e.stopPropagation(); if (Date.now() - (+z.dataset.t || 0) > 450) z.remove(); }); }
+  z.dataset.t = Date.now();
+  const h = Math.min(innerHeight * 0.94, 560), w = Math.round(h * 63 / 88);
+  z.innerHTML = `<div class="zc" style="width:${w}px;height:${Math.round(h)}px"><div class="card" style="--cw:${w}px">${inner}</div></div><div class="zh">Toca para cerrar.<br>Mantén pulsada la carta para ver sus opciones.</div>`;
+}
+function mobMenu(ce, x, y) {
+  if (netClientOn()) { const m = netDescribe(ce) || {}; m.type = 'contextmenu'; m.x = x; m.y = y; NET.ptr = { x, y, rect: ce.getBoundingClientRect() }; NET.menuPtr++; netSend(m); return; }
+  ce.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+}
+const mobTCard = t => (t && t.closest ? t.closest('#opps [data-cid], #me [data-cid], #hand [data-cid]') : null);
+document.addEventListener('pointerdown', e => {
+  if (!MOB.on || e.pointerType === 'mouse' || !e.isPrimary) return;
+  const ce = mobTCard(e.target); if (!ce || ce.closest('#modal,#menu,#reveal')) return;
+  clearTimeout(MOBT.timer); MOBT.st = { id: e.pointerId, x: e.clientX, y: e.clientY, ce, long: false };
+  MOBT.timer = setTimeout(() => { const st = MOBT.st; if (!st || MOBD.st && MOBD.st.drag) return; st.long = true; MOBT.eatClick = Date.now() + 900; MOBT.eatMenu = Date.now() + 1500; try { if (navigator.vibrate) navigator.vibrate(15); } catch (err) { void err; } mobMenu(st.ce, st.x, st.y); }, 480);
+}, true);
+document.addEventListener('pointermove', e => { const st = MOBT.st; if (st && e.pointerId === st.id && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10) { clearTimeout(MOBT.timer); MOBT.st = null; } }, true);
+document.addEventListener('pointercancel', e => { if (MOBT.st && e.pointerId === MOBT.st.id) { clearTimeout(MOBT.timer); MOBT.st = null; } }, true);
+document.addEventListener('pointerup', e => {
+  const st = MOBT.st; if (!st || e.pointerId !== st.id) return; clearTimeout(MOBT.timer); MOBT.st = null;
+  if (st.long || (MOBD.st && MOBD.st.drag) || MOBD.eat) return;
+  if (mobTapIsChoice(st.ce)) return; // a target, an attacker, the mulligan: the normal click
+  MOBT.eatClick = Date.now() + 700; mobZoom(st.ce);
+}, true);
+// the click of a tap that showed the card, or of a long press, does nothing else (and is not sent to the server)
+{ const _nl33b = netIsLocal; netIsLocal = function (t) { if (Date.now() < MOBT.eatClick || Date.now() < MOBT.eatMenu) { if (mobTCard(t)) return true; } return _nl33b.apply(this, arguments); }; }
+document.addEventListener('click', e => { if (Date.now() < MOBT.eatClick && mobTCard(e.target)) { MOBT.eatClick = 0; e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('contextmenu', e => { if (MOB.on && e.isTrusted && Date.now() < MOBT.eatMenu && mobTCard(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
+{ const st = document.createElement('style'); st.id = 'mobtapcss'; st.textContent = MOBT_CSS; document.head.appendChild(st); }
 </script>
 
 <script src="/config.js"></script>

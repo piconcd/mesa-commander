@@ -49,3 +49,29 @@ test('it follows the turn, goes back to your table when something is asked of yo
   const c = slice('function mobTabClick(e)', '\n// these buttons belong');
   assert.match(c, /MOB\.manual = !\(me && me\.s === s\)/, 'a tab of another player keeps that table until the turn changes');
 });
+
+test('cards are dragged with the finger: upwards picks them up, sideways scrolls the hand, and they drop where the computer drops them', () => {
+  const d = slice("document.addEventListener('pointermove', e => {", "}, { capture: true, passive: false });");
+  assert.match(d, /if \(Math\.abs\(dx\) > 14 && Math\.abs\(dx\) > Math\.abs\(dy\)\) \{ MOBD\.st = null; return; \}/, 'sideways: the hand scrolls');
+  assert.match(d, /if \(dy > -14 \|\| Math\.abs\(dy\) < Math\.abs\(dx\)\) return;/, 'only upwards picks the card up');
+  const drop = slice('function mobDDrop(z, cid, x) {', '\ndocument.addEventListener(\'pointerdown\'');
+  assert.match(drop, /if \(netClientOn\(\)\) \{[^]*m\.type = 'drop'; m\.cid = cid;[^]*netSend\(m\); return;/, 'with the server: the same drop the computer sends');
+  assert.match(drop, /dragId = cid;[^]*z\.dispatchEvent\(ev\); dragId = null;/, 'alone: the same drop as with the mouse');
+  const label = run({}, slice('function mobDLabel(z)', '\nfunction mobDEnd()') + '\nreturn mobDLabel;');
+  assert.equal(label({ dataset: { drop: 'bf' } }), 'Suelta: jugar la carta'); assert.equal(label({ dataset: { drop: 'gy' } }), 'Suelta: al cementerio'); assert.equal(label(null), 'Suelta en tu mesa para jugarla');
+  assert.match(html, /body\.mob #hand \.handcards,body\.mob #hand \.handcards \.card\{touch-action:pan-x\}/);
+});
+
+test('one tap shows only the card; holding it opens its menu; choosing a target, an attacker or the mulligan cards is still a tap', () => {
+  const cls = (c, inside) => ({ classList: { contains: k => c.includes(k) }, closest: s => (s === inside ? {} : null) });
+  const mk = dom => run({ document: { getElementById: id => (id === 'tbanner' ? { hidden: !dom.tb } : null), querySelector: s => (/atkto/.test(s) ? dom.atk : /mull/.test(s) ? dom.mull : null) } }, slice('function mobTapIsChoice(ce) {', '\nfunction mobZoom(ce)') + '\nreturn mobTapIsChoice;');
+  assert.equal(mk({})(cls([], '#hand')), false, 'a normal tap: show the card');
+  assert.equal(mk({})(cls(['tgt'], '#me')), true, 'a target');
+  assert.equal(mk({ tb: true })(cls([], '#opps')), true, 'choosing a target');
+  assert.equal(mk({ atk: {} })(cls([], '#me')), true, 'choosing attackers');
+  assert.equal(mk({ mull: {} })(cls([], '#hand')), true, 'the mulligan');
+  const t = slice('const MOBT = {', '{ const st = document.createElement(\'style\'); st.id = \'mobtapcss\'');
+  assert.match(t, /\}, 480\);/, 'holding it about half a second');
+  assert.match(t, /if \(netClientOn\(\)\) \{ const m = netDescribe\(ce\) \|\| \{\}; m\.type = 'contextmenu';/, 'with the server, the menu comes from the server');
+  assert.match(t, /if \(!MOB\.on \|\| e\.pointerType === 'mouse'/, 'with the mouse nothing changes');
+});
