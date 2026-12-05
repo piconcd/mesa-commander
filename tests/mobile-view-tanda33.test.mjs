@@ -90,3 +90,25 @@ test('the window of a play (step by step): in the phone the card is big on the l
   assert.match(html, /if \(!st \|\| st\.rv \|\| MOBD\.st && MOBD\.st\.drag\) return;/, 'holding it there opens no menu');
   assert.match(slice('const MOB_CSS = `', '`;'), /body\.mob #toasts\{[^}]*z-index:70\}/, 'the notices go under the window');
 });
+
+test('choosing a target: the table with the targets is shown (yours first), the tab you touch stays, and the notice does not cover the tabs', () => {
+  const r = slice('function mobRefresh()', '\nfunction mobNeedsMe()');
+  assert.match(r, /if \(tbOn && !MOB\.tgtOn\) MOB\.manual = false;/, 'when the choice starts, it looks for the targets');
+  assert.match(r, /if \(tbOn && !MOB\.manual && tgt\.size && !tgt\.has\(MOB\.view\)\) MOB\.view = me && tgt\.has\(me\.s\) \? me\.s : \[\.\.\.tgt\]\[0\];/);
+  assert.match(r, /tbOn && tgt\.has\(x\.s\) && x\.s !== MOB\.view \? ' hastgt' : ''/, 'the other tabs with targets are marked');
+  const f = run({}, slice('function mobTgtSeats(seats)', '\nfunction mobTgtOn()') + '\nreturn mobTgtSeats;');
+  const el = (ok, card) => ({ classList: { contains: k => k === 'tgt-ok' && ok }, querySelector: () => (card ? {} : null) });
+  assert.deepEqual([...f([{ s: 0, el: el(false, true) }, { s: 1, el: el(false, false) }, { s: 2, el: el(true, false) }])], [0, 2]);
+  // touching your own tab while another player is playing keeps your table (before, the next refresh went back to theirs)
+  const c = slice('function mobTabClick(e)', '\n// the visible table');
+  const click = (s, follow, myTurn) => {
+    const MOB = { follow, view: null, manual: null };
+    run({ MOB, mobSeats: () => [{ s: 0, me: true }], mobRefresh: () => {}, document: { body: { classList: { toggle() {} } }, querySelector: () => (myTurn ? null : {}) } },
+      c + `\nmobTabClick({ target: { closest: () => ({ dataset: { mobseat: '${s}' } }) }, stopPropagation() {} });`);
+    return MOB;
+  };
+  assert.equal(click(0, true, false).manual, true, 'your table, during the turn of another');
+  assert.equal(click(0, true, true).manual, false, 'your table, in your turn: it keeps following the turn');
+  assert.equal(click(2, true, true).manual, true, 'the table of another');
+  assert.match(slice('const MOB_CSS = `', '`;'), /body\.mob #tbanner\{[^}]*max-height:calc\(var\(--mobtabt,34px\) - 2px\)/);
+});

@@ -24657,7 +24657,7 @@ for (const n of ['H.M.S. Bounty, Unlikely Timeship', 'Heartwood Crafter', 'Warri
    at the bottom, it follows the turn by itself, and it is played with the phone on its side.
    It only changes what this screen shows: the game, the server and the voice are the same.
    ===================================================================== */
-const MOB = { on: false, view: null, manual: false, lastAct: null, follow: true, ob: null };
+const MOB = { on: false, view: null, manual: false, lastAct: null, follow: true, ob: null, tgtOn: false };
 const MOB_CSS = `
 body.mob{overflow:hidden}
 body.mob .app{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
@@ -24704,7 +24704,9 @@ body.mob #side{position:fixed!important;top:0;right:0;bottom:0;width:min(330px,8
 body.mob.mob-log #side{transform:none;visibility:visible}
 body.mob #side .logp{max-height:none}
 body.mob #sidetab,body.mob #sidehot,body.mob #pinside,body.mob #preview{display:none!important}
-body.mob #tbanner{position:fixed;left:50%;top:2px;transform:translateX(-50%);z-index:58;max-width:94vw;font-size:12px}
+body.mob #tbanner{position:fixed;left:50%;top:1px;transform:translateX(-50%);z-index:58;max-width:94vw;font-size:12px;padding:2px 4px 2px 12px;max-height:calc(var(--mobtabt,34px) - 2px);overflow:hidden}
+body.mob #tbanner button{padding:1px 8px}
+body.mob #tbanner kbd{display:none}
 body.mob #menu{left:50%!important;top:50%!important;transform:translate(-50%,-50%);width:min(560px,94vw);min-width:0;max-width:none;max-height:92dvh;font-size:15px;display:grid;grid-template-columns:auto minmax(0,1fr);grid-auto-rows:min-content;column-gap:10px;align-content:start}
 body.mob #menu>*{grid-column:2}
 body.mob #menu .mprev{grid-column:1;grid-row:1/span 60;width:min(190px,calc((92dvh - 24px) * .716),36vw);margin:0}
@@ -24725,6 +24727,8 @@ body.mob #toasts .card{--cw:34px}
 .mobtab.act{box-shadow:inset 0 -3px 0 var(--brass)}
 .mobtab.dead{opacity:.45;text-decoration:line-through}
 .mobtab.ping{animation:mobping .9s 2}
+.mobtab.hastgt{border-color:#e6c46b;box-shadow:0 0 0 2px #e6c46b88;animation:mobping 1.2s infinite}
+.mobtab.hastgt::after{content:"◎";color:#e6c46b;font-weight:700}
 @keyframes mobping{50%{background:#d2a24c55}}
 .mobx{flex:0 0 auto;border:1px solid var(--line2);border-radius:7px;background:var(--mat2);color:var(--ink);padding:3px 8px;font-size:12px;cursor:pointer;white-space:nowrap}
 .mobx.on{border-color:var(--brass);color:var(--brass2)}
@@ -24773,6 +24777,7 @@ function mobSeats() {
 function mobRefresh() {
   if (!MOB.on) return;
   { const tb = document.querySelector('.topbar'); if (tb) document.documentElement.style.setProperty('--mobtb', Math.round(tb.getBoundingClientRect().bottom + 4) + 'px'); }
+  { const mt = document.getElementById('mobtabs'); if (mt && mt.offsetParent) document.documentElement.style.setProperty('--mobtabt', Math.round(mt.getBoundingClientRect().top) + 'px'); }
   const seats = mobSeats(); if (!seats.length) return;
   const me = seats.find(x => x.me); const act = seats.find(x => x.active);
   // follow the turn: when the turn changes, show whose turn it is (and yours when it is yours)
@@ -24782,6 +24787,11 @@ function mobRefresh() {
   if (MOB.view == null || !seats.some(x => x.s === MOB.view)) MOB.view = me ? me.s : seats[0].s;
   // something is asked of you or you are choosing a target: your table, unless you went to look at another one
   if (!MOB.manual && (mobNeedsMe() || document.querySelector('#hand .mull'))) MOB.view = me ? me.s : MOB.view;
+  // choosing a target: show the table where the targets are (yours first), unless you then pick another tab
+  const tgt = mobTgtSeats(seats); const tbOn = mobTgtOn();
+  if (tbOn && !MOB.tgtOn) MOB.manual = false;
+  MOB.tgtOn = tbOn;
+  if (tbOn && !MOB.manual && tgt.size && !tgt.has(MOB.view)) MOB.view = me && tgt.has(me.s) ? me.s : [...tgt][0];
   const opp = !(me && MOB.view === me.s);
   document.body.classList.toggle('mob-opp', opp);
   for (const x of seats) if (!x.me) x.el.classList.toggle('mob-on', x.s === MOB.view);
@@ -24789,10 +24799,13 @@ function mobRefresh() {
   const tabs = document.getElementById('mobtabs');
   if (tabs) {
     const order = me ? [me, ...seats.filter(x => !x.me)] : seats;
-    tabs.innerHTML = order.map(x => `<button class="mobtab${x.s === MOB.view ? ' on' : ''}${x.active ? ' act' : ''}${x.dead ? ' dead' : ''}" data-mobseat="${x.s}" title="${esc(x.name)}"><b style="color:${x.me ? '' : x.color}">${esc(x.name)}</b><span class="ml">${esc(x.life)}</span>${x.me ? '' : `<span class="mh">✋${esc(x.hand)}</span>`}</button>`).join('')
+    tabs.innerHTML = order.map(x => `<button class="mobtab${x.s === MOB.view ? ' on' : ''}${x.active ? ' act' : ''}${x.dead ? ' dead' : ''}${tbOn && tgt.has(x.s) && x.s !== MOB.view ? ' hastgt' : ''}" data-mobseat="${x.s}" title="${esc(x.name)}"><b style="color:${x.me ? '' : x.color}">${esc(x.name)}</b><span class="ml">${esc(x.life)}</span>${x.me ? '' : `<span class="mh">✋${esc(x.hand)}</span>`}</button>`).join('')
       + `<button class="mobx" id="mobback" data-mobseat="${me ? me.s : ''}">Mi mesa</button><button class="mobx${MOB.follow ? ' on' : ''}" data-mobfollow="1" title="Cuando juega otro, ves su mesa; vuelves a la tuya cuando te toca">Seguir turno</button><button class="mobx" data-moblog="1">Registro</button>`;
   }
 }
+// the tables where there is something to choose as a target (a card, or the player)
+function mobTgtSeats(seats) { const out = new Set(); for (const x of seats) if (x.el.classList.contains('tgt-ok') || x.el.querySelector('.card.tgt')) out.add(x.s); return out; }
+function mobTgtOn() { const tb = document.getElementById('tbanner'); return !!(tb && !tb.hidden); }
 function mobNeedsMe() {
   const tb = document.getElementById('tbanner'); if (tb && !tb.hidden) return false;
   const turn = document.querySelector('#hand .turnbar'); if (turn && turn.querySelector('.tb-warn')) return true;
@@ -24803,7 +24816,7 @@ function mobTabClick(e) {
   if (t.dataset.moblog) { document.body.classList.toggle('mob-log'); return; }
   if (t.dataset.mobfollow) { MOB.follow = !MOB.follow; MOB.manual = !MOB.follow; mobRefresh(); return; }
   const s = +t.dataset.mobseat; if (Number.isNaN(s)) return;
-  const me = mobSeats().find(x => x.me); MOB.view = s; MOB.manual = !(me && me.s === s); mobRefresh();
+  const me = mobSeats().find(x => x.me); MOB.view = s; MOB.manual = !(me && me.s === s) || !MOB.follow || !!document.querySelector('#me .seat:not(.active)'); mobRefresh();
 }
 // the visible table: cards as big as they fit
 function mobFit() {
