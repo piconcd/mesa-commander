@@ -32,7 +32,8 @@ test('every deck that is not from Picón, Joaquín or the first sample decks is 
     const want = /^p-picon|^p-eowyn/.test(d.id) ? 'piconcd' : /\(Joaquin\)$/.test(d.name) ? 'joaquin' : 'miguel';
     assert.equal(d.group, want, d.id);
   }
-  const deckGroup = run({ PRESET_DECKS: PRESETS }, slice('function deckGroup(d)', '\nfunction ') + '\nreturn deckGroup;');
+  const keyName = run({}, slice('const keyName =', '\n') + '\nreturn keyName;');
+  const deckGroup = run({ PRESET_DECKS: PRESETS, keyName }, slice('const presetCmdKey =', '\nfunction deckOptions') + '\nreturn deckGroup;');
   assert.equal(deckGroup({ id: 'izzet', sample: true }), '', 'the first decks stay apart');
   assert.equal(deckGroup({ id: 'mine-123' }), 'miguel', 'a saved deck without a group');
   assert.equal(deckGroup({ id: 'p-picon-ally' }), 'piconcd', 'a preset saved before it had a group');
