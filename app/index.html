@@ -24958,6 +24958,52 @@ document.addEventListener('pointerup', e => {
 document.addEventListener('click', e => { if (Date.now() < MOBT.eatClick && mobTCard(e.target)) { MOBT.eatClick = 0; e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('contextmenu', e => { if (MOB.on && e.isTrusted && Date.now() < MOBT.eatMenu && mobTCard(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
 { const st = document.createElement('style'); st.id = 'mobtapcss'; st.textContent = MOBT_CSS; document.head.appendChild(st); }
+/* =====================================================================
+   Tanda 34: errors seen in a game.
+   - Shroud and hexproof also stop «destroy / exile / return / tap target …» and the other targets of the
+     first version of the engine (before, only the bots respected them).
+   - When a player leaves the game, what they controlled without a control-changing effect (a card of another
+     player that they cast, or put onto the battlefield under their control) is exiled (CR 800.4a); what they
+     controlled through an effect goes back to whoever controlled it before.
+   - Choosing a target: an Equipment or Aura under the creature it is attached to is spread out so it can be touched.
+   ===================================================================== */
+// the targets of the first version of the engine: they did not look at shroud or hexproof
+const L34_HEX_KINDS = new Set(['attach', 'counterT', 'pumpT', 'stealT', 'treasureify', 'animateLand', 'unblockT', 'regenT', 'untapT', 'tempDrawT', 'destroy', 'exile', 'bounce', 'tap', 'dmg', 'fight', 'bite', 'shrinkT', 'goadT']);
+function l34HexBlocks(op, ctx, x) {
+  const c = x && x.card; if (!c || c.zone !== 'bf' || !op || !L34_HEX_KINDS.has(op.k) || op.ignoreHex || !ctx || ctx.seat == null) return false;
+  return hasKw(c, 'shroud') || (c.ctl !== ctx.seat && hasKw(c, 'hexproof'));
+}
+{ const _vt34 = validTarget; validTarget = function (op, ctx, x) { try { if (G && l34HexBlocks(op, ctx, x)) return false; } catch (e) { console.error(e); } return _vt34.apply(this, arguments); }; }
+// who a permanent entered the battlefield under the control of
+{ const _mc34 = moveCard; moveCard = function (c, to, opts) { const from = c && c.zone; const r = _mc34.apply(this, arguments); try { if (c && to === 'bf' && from !== 'bf' && c.zone === 'bf') c.inCtl = c.ctl; } catch (e) { console.error(e); } return r; }; }
+// CR 800.4a: a player leaves the game
+function l34LeavePlan(s) {
+  const plan = [];
+  for (const c of permsAll()) {
+    if (c.owner === s || c.ctl !== s) continue;
+    if (c.inCtl === s) plan.push({ c, to: 'exile' });
+    else if (c.inCtl != null && c.inCtl !== s && c.inCtl !== c.owner && G.p[c.inCtl] && alive(c.inCtl)) plan.push({ c, to: 'ctl', ctl: c.inCtl });
+  }
+  return plan;
+}
+{ const _el34 = eliminate; eliminate = function (s) {
+  const was = !!(G && G.p[s] && G.p[s].dead); let plan = [];
+  try { if (!was) plan = l34LeavePlan(s); } catch (e) { console.error(e); }
+  const r = _el34.apply(this, arguments);
+  try {
+    if (!was && G.p[s].dead && plan.length) {
+      for (const x of plan) {
+        const c = G.cards[x.c.id]; if (!c || c.zone !== 'bf') continue;
+        if (x.to === 'exile') { moveCard(c, 'exile'); log(`${cn(c)} se exilia: lo controlaba ${pn(s)}, que ha salido de la partida (regla 800.4a).`); }
+        else { c.ctl = x.ctl; log(`${cn(c)} vuelve a ${pn(x.ctl)}.`); }
+      }
+      recomputeMods(); render();
+    }
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const st = document.createElement('style'); st.id = 'l34css'; st.textContent = '.stack.att:has(.card.tgt) .slot+.slot{margin-left:calc(var(--cw)*.08)}'; document.head.appendChild(st); }
+
 </script>
 
 <script src="/config.js"></script>
