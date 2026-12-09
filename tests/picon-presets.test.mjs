@@ -31,7 +31,7 @@ test('the deck lists show the group', () => {
   const deckGroup = new Function('PRESET_DECKS', slice('function deckGroup(d) {', '\nfunction deckOptions') + '\nreturn deckGroup;')(PRESET_DECKS);
   assert.equal(deckGroup({ id: 'p-picon-goblins' }), 'piconcd', 'decks installed before the group existed get it from the preset');
   assert.equal(deckGroup({ id: 'mine', group: 'otro' }), 'otro');
-  assert.equal(deckGroup({ id: 'p-jeleva' }), '');
+  assert.equal(deckGroup({ id: 'p-jeleva' }), 'miguel', 'the decks of Miguel (tanda 35)');
   assert.match(html, /<optgroup label="\$\{esc\(g\)\}">/);
   assert.match(html, /📁 \$\{esc\(deckGroup\(d\)\)\}/);
 });
