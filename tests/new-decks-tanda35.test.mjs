@@ -96,7 +96,7 @@ test("Zndrsplt's Judgment: all choices first, then the friends copy and then the
   assert.deepEqual(back, ['c', 'd'], 'each foe returns its worst creature');
 });
 
-test('the second half: Homer counts Crabs, Lobsters, Nautiluses, Starfish and Trilobites; Sunken Palace stays pending', () => {
+test('the second half: Homer counts Crabs, Lobsters, Nautiluses, Starfish and Trilobites; Sunken Palace was pending (it works since tanda 39)', () => {
   const sea = run({}, slice('const L35_SEA =', '\n') + '\nreturn L35_SEA;');
   assert.deepEqual(sea, ['crab', 'lobster', 'nautilus', 'starfish', 'trilobite']);
   assert.match(html, /for \(const n of \['Sunken Palace'\]\) L31_PEND\.add\(n\);/);

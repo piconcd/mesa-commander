@@ -25419,6 +25419,65 @@ function l36Line(a, l) {
 { const _el36 = eoeLine; eoeLine = function (a, l, PE) { try { if (l36Line(a, l)) return true; } catch (e) { console.error('l36Line', l, e); } return _el36(a, l, PE); }; }
 // «{5}: ~ becomes a copy of target creature you control until end of turn. The "legend rule" doesn't apply to permanents you control this turn»
 { const _cp36 = XOPS.x26CopyT; XOPS.x26CopyT = function (op, ctx, t) { try { const src = ctx && ctx.src && G.cards[ctx.src.id]; if (op && op.self && src && /legend rule" doesn't apply to permanents you control this turn/i.test(D(src).oracle_text || '')) G.p[ctx.seat].l36NoLegT = G.turnsTaken; } catch (e) { console.error(e); } return _cp36.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 39: Sunken Palace. «{1}{U}, {T}, Exile seven cards from your graveyard: Add {U}. When you spend this mana to cast a spell
+   or activate an ability, copy that spell or ability. You may choose new targets for the copy.»
+   The {U} is marked in the mana pool; the payment that spends it marks the spell or ability that comes right after it.
+   A copied spell uses the copies of Breeches (c.l35Copy); a copied ability runs its effect once more.
+   ===================================================================== */
+L31_PEND.delete('Sunken Palace');
+const l39Act = act => Object.assign(x26PlainAct({ generic: 1, pips: parseCost('{U}').pips, tap: true, x26NoBot: true, ops: [{ k: 'fxExileGy', n: 7 }, { k: 'l39Sunken' }], cond: { fxGy: 7 }, text: '{1}{U}, {T}, exiliar siete cartas de tu cementerio: añade {U}; lo que pagues con ese maná se copia' }), act || {});
+l31Op('l39Sunken', 'Añade {U}: cuando gastes este maná en un hechizo o una habilidad, se copia', function (op, ctx) {
+  const s = ctx.seat, src = l28Src(ctx); const p = G.p[s]; p.pool = p.pool || [];
+  p.pool.push({ src: src ? src.id : -1, cols: ['U'], cre: false, l39: true });
+  log(`${pn(s)} añade {U} con ${src ? cn(src) : 'Sunken Palace'}: lo que pague con ese maná se copiará.`, 'good');
+});
+function l39Line(a, l) {
+  const t = l29T(l);
+  if (/^\{1\}\{u\}, \{t\}, exile seven cards from your graveyard: add \{u\}\. when you spend this mana to cast a spell or activate an ability, copy that spell or ability\. you may choose new targets for the copy/.test(t)) { a.acts.push(l39Act()); return true; }
+  return false;
+}
+{ const _el39 = eoeLine; eoeLine = function (a, l, PE) { try { if (l39Line(a, l)) return true; } catch (e) { console.error('l39Line', l, e); } return _el39(a, l, PE); }; }
+// the payment that spends the marked {U}
+{ const _py39 = pay; pay = function (s, sol) {
+  let n = 0;
+  try { const p = G && G.p[s]; if (p && sol && sol.pool && sol.pool.length && p.pool) for (const i of sol.pool) if (p.pool[i] && p.pool[i].l39) n++; } catch (e) { console.error(e); }
+  const r = _py39.apply(this, arguments);
+  try { const p = G && G.p[s]; if (p) p.l39Pend = n ? { n, t: G.turnsTaken } : null; } catch (e) { console.error(e); }
+  return r;
+}; }
+const l39Take = s => { const p = G.p[s], z = p && p.l39Pend; if (!z) return 0; p.l39Pend = null; return z.t === G.turnsTaken ? z.n : 0; };
+{ const _fe39 = fxEv; fxEv = function (ev, info) {
+  try {
+    if (G && info && info.c) {
+      if (ev === 'cast' && info.s != null) { const n = l39Take(info.s); if (n) { info.c.l35Copy = (info.c.l35Copy || 0) + n; log(`Sunken Palace: ${cn(info.c)} se copiará.`, 't'); } }
+      if (ev === 'activate' && info.ctl != null) { const n = l39Take(info.ctl); if (n && info.c.zone === 'bf') G.l39Act = { id: info.c.id, s: info.ctl, n, t: G.turnsTaken }; }
+    }
+  } catch (e) { console.error(e); }
+  return _fe39.apply(this, arguments);
+}; }
+// the copy of an activated ability: the same effect once more (the bot or the player chooses the targets again)
+function l39ActCopies(ops, ctx) {
+  const z = G && G.l39Act; if (!z || !ctx || !ctx.src || ctx.src.id !== z.id || ctx.seat !== z.s || z.t !== G.turnsTaken) return 0;
+  const c = G.cards[z.id]; if (!c || !allActs(c).some(a => a.ops === ops)) return 0;
+  G.l39Act = null; log(`Sunken Palace: se copia la habilidad de ${cn(c)}.`, 't'); return z.n;
+}
+{ const _ro39 = runOpsAI; runOpsAI = function (ops, ctx) { const n = l39ActCopies(ops, ctx); const r = _ro39.apply(this, arguments); for (let i = 0; i < n && G && !G.over; i++) _ro39.call(this, ops, Object.assign({}, ctx)); return r; }; }
+{ const _uo39 = userOps; userOps = function (ops, ctx, src) { const n = l39ActCopies(ops, ctx); const r = _uo39.apply(this, arguments); for (let i = 0; i < n && G && !G.over; i++) _uo39.call(this, ops, Object.assign({}, ctx), src); return r; }; }
+// bots: they use it for a spell worth copying (an instant or sorcery of mana value 2 or more, a permanent of value 4 or more)
+function l39BotPalace(s, c, opts) {
+  if (!isBotSeat(s) || (opts && opts.free) || !c || isLand(c) || (D(c).cmc || 0) < 1) return;
+  const pal = permsOf(s).find(x => !x.tapped && AB(x).acts.some(a => a.ops && a.ops.some(o => o.k === 'l39Sunken')));
+  if (!pal || G.p[s].gy.length < 7) return;
+  const is = /\b(instant|sorcery)\b/i.test(D(c).type_line || '');
+  if (is ? (D(c).cmc || 0) < 2 : value(c) < 4) return;
+  // the {U} of the Palace pays part of the spell: one more mana from another source, and the Palace is tapped
+  const sol = solve(s, { generic: 1, pips: [] }, pal); if (!sol) return;
+  pay(s, sol); tapPerm(pal); XOPS.fxExileGy({ n: 7 }, { seat: s, src: pal });
+  c.l35Copy = (c.l35Copy || 0) + 1; G.p[s].l39Pend = null;
+  log(`${pn(s)} usa ${cn(pal)}: ${cn(c)} se copiará.`, 'good');
+}
+{ const _cs39 = castSpell; castSpell = function (s, c, opts) { try { if (G && G.p[s]) l39BotPalace(s, c, opts); } catch (e) { console.error(e); } return _cs39.apply(this, arguments); }; }
 </script>
 
 <script src="/config.js"></script>
