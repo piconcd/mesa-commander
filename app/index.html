@@ -25341,6 +25341,79 @@ function l35Line2(a, l) {
   } catch (e) { if (e === ABORT) throw e; console.error(e); }
   return r;
 }; }
+/* =====================================================================
+   Tanda 36: the legend rule (CR 704.5j). If a player controls two or more legendary permanents with the same name,
+   that player chooses one of them and the rest are put into their owners' graveyards (it is not destroying:
+   indestructible does not help). Cards that switch it off: «the "legend rule" doesn't apply …».
+   ===================================================================== */
+const l36IsLeg = c => !!c && c.zone === 'bf' && !!G.defs[c.n] && /\blegendary\b/i.test(D(c).type_line || '');
+// «the "legend rule" doesn't apply» (everyone) · «… to permanents you control» · «… to spiders you control» · «… this turn»
+function l36Exempt(c) {
+  const s = c.ctl;
+  if (G.p[s] && G.p[s].l36NoLegT === G.turnsTaken) return true;
+  for (const x of permsAll()) {
+    const a = AB(x); const r = a.l36NoLeg || (a.l35NoLegend ? { own: true, f: '' } : null); if (!r) continue;
+    if (r.own && x.ctl !== s) continue;
+    if (!r.f || typeMatchDef(D(c), r.f, c) || isType(c, r.f.replace(/s$/, ''))) return true;
+  }
+  return false;
+}
+// the legendary permanents that break the rule, by player: [[seat, [cards with the same name]], …]
+function l36Groups() {
+  const by = {};
+  for (const c of permsAll()) { if (!l36IsLeg(c) || c.clonePending || l36Exempt(c)) continue; const k = c.ctl + '|' + D(c).name; (by[k] ||= []).push(c); }
+  return Object.entries(by).filter(([, l]) => l.length > 1).map(([k, l]) => [+k.split('|')[0], l]);
+}
+// what a bot keeps: its commander, the one with counters, Equipment or Auras, untapped and able to attack, not a token
+function l36Keep(l) {
+  const sc = c => value(c) + (c.isCmd ? 50 : 0) + Object.values(c.cnt || {}).reduce((q, v) => q + (v > 0 ? v : 0), 0) * 2 + permsAll().filter(x => x.att === c.id).length * 3 + (c.token ? 0 : 1) + (c.tapped ? 0 : 1) + (c.sick ? 0 : 1);
+  return l.slice().sort((a, b) => sc(b) - sc(a) || a.id - b.id)[0];
+}
+function l36Apply(s, keep, l) {
+  const gone = l.filter(c => c !== keep && c.zone === 'bf' && c.ctl === s);
+  if (!gone.length) return false;
+  log(`Regla de leyendas: ${pn(s)} se queda con ${cn(keep)} y ${gone.length > 1 ? 'las demás van' : 'la otra va'} al cementerio.`, 't');
+  for (const c of gone) moveCard(c, 'gy');
+  return true;
+}
+function l36Check() {
+  if (!G || G.over) return false;
+  let ch = false; const pend = (G.l36Pend ||= {});
+  for (const [s, l] of l36Groups()) {
+    if (!alive(s)) continue;
+    if (isBotSeat(s)) { ch = l36Apply(s, l36Keep(l), l) || ch; continue; }
+    const k = s + '|' + D(l[0]).name; if (pend[k]) continue;
+    pend[k] = true; seatOps(s, [{ k: 'l36Legend', s, name: D(l[0]).name }], { seat: s }, 'Regla de leyendas');
+  }
+  return ch;
+}
+l31Op('l36Legend', op => `Regla de leyendas: elige qué ${op.name || 'permanente legendario'} conservas; los demás van al cementerio`,
+  function (op) { if (G.l36Pend) delete G.l36Pend[op.s + '|' + op.name]; const g = l36Groups().find(([s, l]) => s === op.s && D(l[0]).name === op.name); if (g) l36Apply(op.s, l36Keep(g[1]), g[1]); sba(); },
+  async function (op, pr) {
+    try {
+      const g = l36Groups().find(([s, l]) => s === op.s && D(l[0]).name === op.name); if (!g) return;
+      let keep = null;
+      for (let tries = 0; !keep && tries < 40 && G && !G.over; tries++) { keep = __R(ME, G, await pickFromList(g[1], `Regla de leyendas: controlas ${g[1].length} permanentes llamados ${op.name}. Elige el que conservas; los demás van al cementerio`)); if (!keep) toast('Esta elección es obligatoria: tienes que elegir uno.', true); }
+      if (!keep) keep = l36Keep(g[1]);
+      const now = l36Groups().find(([s, l]) => s === op.s && D(l[0]).name === op.name); if (now && now[1].includes(keep)) l36Apply(op.s, keep, now[1]);
+    } finally { if (G && G.l36Pend) delete G.l36Pend[op.s + '|' + op.name]; }
+    sba(); render();
+  });
+{ const _sba36 = sba; let busy = false; sba = function () {
+  const r = _sba36.apply(this, arguments);
+  if (busy || !G || G.over) return r; busy = true;
+  try { for (let guard = 0; guard < 4 && l36Check(); guard++) _sba36.apply(this, arguments); } catch (e) { console.error(e); } finally { busy = false; }
+  return r;
+}; }
+// the cards that switch it off
+function l36Line(a, l) {
+  const t = l29T(l); let m;
+  if ((m = t.match(/^the "legend rule" doesn't apply(?: to ([a-z ]+?) you control)?$/))) { a.l36NoLeg = { own: !!m[1], f: m[1] && m[1] !== 'permanents' ? m[1] : '' }; return x26Trig(a, { ev: 'l31flag' }); }
+  return false;
+}
+{ const _el36 = eoeLine; eoeLine = function (a, l, PE) { try { if (l36Line(a, l)) return true; } catch (e) { console.error('l36Line', l, e); } return _el36(a, l, PE); }; }
+// «{5}: ~ becomes a copy of target creature you control until end of turn. The "legend rule" doesn't apply to permanents you control this turn»
+{ const _cp36 = XOPS.x26CopyT; XOPS.x26CopyT = function (op, ctx, t) { try { const src = ctx && ctx.src && G.cards[ctx.src.id]; if (op && op.self && src && /legend rule" doesn't apply to permanents you control this turn/i.test(D(src).oracle_text || '')) G.p[ctx.seat].l36NoLegT = G.turnsTaken; } catch (e) { console.error(e); } return _cp36.apply(this, arguments); }; }
 </script>
 
 <script src="/config.js"></script>
