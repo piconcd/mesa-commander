@@ -25478,6 +25478,405 @@ function l39BotPalace(s, c, opts) {
   log(`${pn(s)} usa ${cn(pal)}: ${cn(c)} se copiará.`, 'good');
 }
 { const _cs39 = castSpell; castSpell = function (s, c, opts) { try { if (G && G.p[s]) l39BotPalace(s, c, opts); } catch (e) { console.error(e); } return _cs39.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 40: tabletop view. Optional, like the phone view: the button «Vista tabletop» at the top turns it on and off
+   for this screen only, and the normal view stays the one by default. The players' headers stay at the top and your
+   hand at the bottom; in the middle the battlefields are four equal mats, two and a half times wider than tall (you at the bottom right, the next player
+   at the bottom left, then the top left, then the top right), every card facing you, and the commanders that are in
+   the command zone lie outside each square, on its outer side. The mouse wheel zooms where the pointer is, and
+   dragging the background of the table moves it. It only changes what this screen shows: the game, the server and the voice are the same.
+   ===================================================================== */
+const TT = { on: false, z: 1, px: 0, py: 0, user: false, pan: null, eat: 0, box: null, key: '', fit: new Map(), ro: null, mats: [], focus: null, anim: 0, pos: new Map(), life: new Map(), skin: 'verde', seen: null, fresh: new Map(), freshT: 0 };
+const TT_ENGINE = (() => { try { return new URLSearchParams(location.search).get('engine') === '1'; } catch (e) { return false; } })();
+// where each battlefield lies on the table (table units; the cards are fitted to the size of their mat).
+// Four equal mats, two and a half times wider than tall; beside each one, on its outer side (cz: l = left, r = right),
+// its command zone.
+const TT_MW = 2250, TT_MH = 900, TT_CZW = 260, TT_CZGAP = 20;
+const TT_MATS = { tl: { x: 280, y: 0, cz: 'l' }, tr: { x: 2570, y: 0, cz: 'r' }, bl: { x: 280, y: 940, cz: 'l' }, br: { x: 2570, y: 940, cz: 'r' } };
+// opps: the opponents' seats in turn order after yours; me: your seat (or null).
+// You at the bottom right; the next one at the bottom left, then top left and top right (each keeps its chair when
+// a seat is empty); in a duel, the opponent in front of you.
+function ttLayout(opps, me) {
+  const mk = (s, at) => Object.assign({ s, at, w: TT_MW, h: TT_MH }, TT_MATS[at]);
+  const ring = ['br', 'bl', 'tl', 'tr'];
+  const out = opps.length === 1 ? [mk(opps[0], 'tr')] : opps.map((s, i) => mk(s, ring[me != null ? ((s - me) % 4 + 4) % 4 || i + 1 : i + 1] || 'tr'));
+  if (me != null) out.push(mk(me, 'br'));
+  return out;
+}
+// the table under the mats and their command zones, with a border
+function ttBox(mats) {
+  if (!mats.length) return null;
+  const side = TT_CZW + TT_CZGAP;
+  const x0 = Math.min(...mats.map(m => m.x - (m.cz === 'l' ? side : 0))), y0 = Math.min(...mats.map(m => m.y));
+  const x1 = Math.max(...mats.map(m => m.x + m.w + (m.cz === 'r' ? side : 0))), y1 = Math.max(...mats.map(m => m.y + m.h));
+  return { x: x0 - 40, y: y0 - 40, w: x1 - x0 + 80, h: y1 - y0 + 80 };
+}
+// zoom by f keeping still the point of the table under (mx, my)
+function ttZoomAt(v, mx, my, f, lo = 0.12, hi = 4) {
+  const z = Math.min(hi, Math.max(lo, v.z * f)); const k = z / v.z;
+  return { z, px: mx - (mx - v.px) * k, py: my - (my - v.py) * k };
+}
+// the whole table in the space under the headers (top) of a view W x H
+function ttCenterOn(box, W, H, top, pad) {
+  const aw = Math.max(40, W - 2 * pad), ah = Math.max(40, H - top - 2 * pad);
+  const z = Math.max(0.05, Math.min(aw / box.w, ah / box.h));
+  return { z, px: pad + (aw - box.w * z) / 2 - box.x * z, py: top + pad + (ah - box.h * z) / 2 - box.y * z };
+}
+// one player's mat and their command zone, with a margin (double click or keys 1-4)
+function ttMatBox(m) {
+  const side = TT_CZW + TT_CZGAP;
+  return { x: m.x - (m.cz === 'l' ? side : 0) - 30, y: m.y - 30, w: m.w + side + 60, h: m.h + 60 };
+}
+// keys: 1 = you, 2 = the next player (bottom left), 3 = top left, 4 = top right; 0 = the whole table (null)
+function ttKeyTarget(mats, key) {
+  if (key === '0') return null;
+  const at = ['br', 'bl', 'tl', 'tr'][+key - 1]; const m = at && mats.find(x => x.at === at);
+  return m ? m.s : undefined;
+}
+// the cards you moved by hand on your mat: where each one stays (the others keep their rows)
+function ttCardsRules(pos) {
+  const out = [];
+  for (const [cid, p] of pos) {
+    const id = Number(cid); if (!Number.isFinite(id)) continue;
+    const sel = p.kind === 'att' ? `#ttview .seat-b .lanes .stack.att:has(> .slot:last-child > [data-cid="${id}"])` : `#ttview .seat-b .lanes .slot:has(> [data-cid="${id}"])`;
+    out.push(`${sel}{position:absolute;left:${Math.round(p.x)}px;top:${Math.round(p.y)}px;z-index:2;margin:0!important}`);
+  }
+  return out.join('\n');
+}
+// the cards that have just come onto the battlefield shine for a moment
+function ttFreshRules(ids) {
+  const sel = ids.map(Number).filter(Number.isFinite).map(id => `#ttview .seat-b .lanes .card[data-cid="${id}"]`);
+  return sel.length ? `${sel.join(',')}{outline:3px solid #ffd36b;outline-offset:3px;filter:drop-shadow(0 0 14px #ffd36bcc)}` : '';
+}
+/* tt-dom */
+const TT_POS = 'translate(calc(var(--tpx)*1px + var(--x,0)*var(--tz)*1px),calc(var(--tpy)*1px + var(--y,0)*var(--tz)*1px)) scale(var(--tz))';
+const TT_CSS = `
+#ttview{display:none}
+.seat-b>.ttme{display:none}
+#ttbtn.on{border-color:var(--brass);color:var(--brass2)}
+body.mob #ttbtn{display:none}
+body.tt{overflow:hidden}
+body.tt .app{height:100%;min-height:0}
+body.tt .table{display:grid!important;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"view" "hand";overflow:hidden}
+body.tt.side-pinned .table{grid-template-columns:minmax(0,1fr) 292px;grid-template-areas:"view side" "hand side"}
+body.tt #mobtabs{display:none!important}
+body.tt #ttview{grid-area:view;display:grid;grid-template-columns:repeat(var(--ttn,4),minmax(0,1fr));grid-auto-rows:min-content;align-content:start;gap:6px;position:relative;overflow:hidden;min-height:0;min-width:0;border:1px solid var(--line);border-radius:12px;background:radial-gradient(130% 100% at 50% 60%,#151b26 0%,#0a0d12 75%);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;--tz:1;--tpx:0;--tpy:0}
+body.tt.tt-panning,body.tt.tt-panning *{cursor:grabbing!important}
+body.tt #ttview::before{content:"";position:absolute;z-index:4;left:0;right:0;top:0;height:calc(var(--tttop,0)*1px + 5px);background:#0d1118;pointer-events:none}
+body.tt #ttview>#opps,body.tt #ttview>#me,body.tt #ttview .seat{display:contents!important}
+body.tt #ttview .seat::before{display:none}
+body.tt #ttview .seat-h{position:relative;z-index:5;min-width:0;background:#1a202cf2;border:1px solid var(--line);border-top:4px solid var(--sc,var(--line2));border-radius:10px;box-shadow:0 4px 14px #0009;cursor:default}
+body.tt #ttview .seat.active>.seat-h{border-color:var(--brass);box-shadow:0 0 0 1px var(--brass) inset,0 0 18px -6px var(--brass)}
+body.tt #ttview .seat.tgt-ok>.seat-h{background:#3a3220f2;cursor:crosshair}
+body.tt #ttview .seat.dead>.seat-h,body.tt #ttview .seat.dead>.seat-b{opacity:.45;filter:grayscale(.8)}
+body.tt #ttview .seat-b{position:absolute;z-index:1;left:0;top:0;flex:none;max-height:none;box-sizing:border-box;width:calc(var(--w,600)*1px);height:calc(var(--h,400)*1px);transform-origin:0 0;transform:${TT_POS};padding:14px 16px;overflow:hidden;background:#1a202cd0;border:2px solid color-mix(in srgb,var(--sc,#888) 55%,transparent);border-radius:18px;box-shadow:0 10px 30px #000a}
+body.tt #ttview .seat.active>.seat-b{border-color:var(--brass);background:#252d3ce6;box-shadow:0 0 0 3px var(--brass),0 0 70px -4px var(--brass),0 10px 30px #000a}
+body.tt #ttview .seat.dropok>.seat-b{outline:4px dashed var(--brass);outline-offset:-8px}
+body.tt #ttview .seat-b{overflow:visible}
+body.tt #ttview .seat-b>.ttcz{display:flex;position:absolute;top:0;width:${TT_CZW}px;box-sizing:border-box;--cw:170px;flex-direction:column;align-items:center;gap:10px;padding:12px 0 16px;background:#0d1118b0;border:2px dashed color-mix(in srgb,var(--sc,#888) 50%,transparent);border-radius:16px}
+body.tt #ttview .seat-b>.ttcz .lbl{font-size:17px;line-height:1.3;text-align:center;padding:0 10px;color:#d6d0c1}
+body.tt.tt-fit #ttview .seat-b>.ttcz{display:none!important}
+body.tt #ttview .seat-b::after{position:absolute;right:18px;bottom:10px;font:700 34px/1 var(--f-disp);color:var(--sc,#fff);opacity:.18;pointer-events:none;white-space:nowrap}
+body.tt #ttboard{position:absolute;z-index:0;left:0;top:0;box-sizing:border-box;width:calc(var(--w,0)*1px);height:calc(var(--h,0)*1px);transform-origin:0 0;transform:${TT_POS};border-radius:48px;background:radial-gradient(ellipse at 50% 45%,#25412f 0%,#172b20 70%,#11211a 100%);border:14px solid #3b2a1a;box-shadow:inset 0 0 60px #000a,0 20px 60px #000c}
+body.tt #ttctl{position:absolute;z-index:7;right:10px;bottom:10px;display:flex;gap:6px;align-items:center;background:#0d1118d9;border:1px solid var(--line2);border-radius:10px;padding:4px 6px;cursor:default}
+body.tt #ttctl .btn{min-width:30px;flex:none;white-space:nowrap}
+body.tt #ttctl select{flex:none;width:auto;min-width:0;background:var(--mat3);color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:3px 4px;font-size:12px}
+body.tt #ttview .seat-b>.lanes{flex:1 0 auto;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+body.tt #ttview .seat-b>.lanes>.lane{width:100%;max-width:none}
+body.tt #ttview .seat-b>.lanes>.lane:last-child{margin-top:auto}
+body.tt #ttview .ttlift{opacity:.3}
+body.tt #ttview .lanes .slot{transition:width .15s,translate .2s}
+body.tt #ttview .lanes .slot:has(> .card[data-atkto]){translate:0 calc(var(--fwd,-1) * var(--cw) * .22);z-index:2}
+body.tt #ttview .lanes .card[data-atkto]{box-shadow:0 0 0 3px #ff5a4e,0 0 26px 6px #ff5a4ecc}
+body.tt #ttview .lanes .card[data-blk]{box-shadow:0 0 0 3px #5aa9ff,0 0 26px 6px #5aa9ffcc}
+body.tt #ttfx{position:absolute;inset:0;z-index:3;pointer-events:none}
+body.tt #ttfx .ttfl{position:absolute;left:0;top:0;box-sizing:border-box;width:calc(var(--w,0)*1px);height:calc(var(--h,0)*1px);transform-origin:0 0;transform:${TT_POS};border-radius:18px;opacity:0;box-shadow:inset 0 0 0 10px var(--fc,#ff4d4d),inset 0 0 170px var(--fc,#ff4d4d)}
+body.tt #ttview[data-skin="madera"] #ttboard{background:linear-gradient(180deg,#0000 0,#0003 100%),repeating-linear-gradient(90deg,#6f4b2b 0 46px,#664427 46px 90px,#74512f 90px 150px,#5f3f24 150px 190px);border-color:#2b1b0e}
+body.tt #ttview[data-skin="azul"] #ttboard{background:radial-gradient(ellipse at 50% 45%,#21406b 0%,#152b4a 70%,#0e1d33 100%);border-color:#24364f}
+body.tt #ttview[data-skin="negro"] #ttboard{background:radial-gradient(ellipse at 50% 45%,#202126 0%,#131418 70%,#0a0a0c 100%);border-color:#2c2d33}
+`;
+function ttStyle() {
+  if (document.getElementById('ttcss')) return;
+  const st = document.createElement('style'); st.id = 'ttcss'; st.textContent = TT_CSS; document.head.appendChild(st);
+  const ps = document.createElement('style'); ps.id = 'ttpos'; document.head.appendChild(ps);
+  const pc = document.createElement('style'); pc.id = 'ttcards'; document.head.appendChild(pc);
+  const pf = document.createElement('style'); pf.id = 'ttfresh'; document.head.appendChild(pf);
+}
+// what pressing there does not move the table: cards, buttons, the headers and anything that is clicked
+const TT_NOPAN = '#ttctl,[data-cid],[draggable="true"],button,a,input,select,textarea,[data-act],[data-life],[data-pile],[data-def],[data-n],.lc,.stackov,.seat-h,[data-blk],[data-atkto]';
+function ttBuild() {
+  if (TT_ENGINE) return;
+  ttStyle();
+  const tb = document.querySelector('.topbar');
+  if (tb && !document.getElementById('ttbtn')) {
+    const b = document.createElement('button'); b.className = 'btn'; b.id = 'ttbtn'; b.textContent = 'Vista tabletop';
+    b.title = 'Vista tabletop: los campos de todos alrededor de una mesa. Rueda del ratón: acercar o alejar; arrastra el fondo de la mesa para moverla. Vuelve a pulsar para la vista normal.';
+    const m = document.getElementById('mobbtn'); if (m) m.after(b); else { const sp = tb.querySelector('.sp'); tb.insertBefore(b, sp ? sp.nextSibling : null); }
+    b.addEventListener('click', e => { e.stopPropagation(); ttSet(!TT.on, true); });
+  }
+  const tbl = document.querySelector('main.table');
+  if (tbl && !document.getElementById('ttview')) {
+    const v = document.createElement('div'); v.id = 'ttview';
+    v.innerHTML = '<div id="ttboard"></div><div id="ttctl"><button class="btn sm" data-tt="out" title="Alejar (o rueda del ratón)">−</button><button class="btn sm" data-tt="in" title="Acercar (o rueda del ratón)">+</button><button class="btn sm" data-tt="fit" title="Ver toda la mesa (tecla 0). Doble clic en un tapete o teclas 1-4: acercarse a un jugador">Centrar</button><button class="btn sm" data-tt="sort" title="Vuelve a colocar en sus filas las cartas que has movido a mano">Ordenar</button><select id="ttskin" title="Estilo de la mesa"><option value="verde">Mesa: verde</option><option value="madera">Mesa: madera</option><option value="azul">Mesa: azul</option><option value="negro">Mesa: negra</option></select><button class="btn sm" data-tt="full" id="ttfull" title="Ocupa toda la pantalla">Pantalla completa</button></div><div id="ttfx"></div>';
+    tbl.insertBefore(v, document.getElementById('hand'));
+    v.addEventListener('wheel', ttWheel, { passive: false });
+    v.addEventListener('pointerdown', ttDown);
+    v.querySelector('#ttctl').addEventListener('click', ttCtl);
+    v.addEventListener('dblclick', ttDbl);
+    v.addEventListener('pointerdown', ttCardDown);
+    const sk = v.querySelector('#ttskin'); let saved = null; try { saved = localStorage.getItem('mpc.ttskin'); } catch (e) { void e; }
+    ttSkin(saved || 'verde', false); sk.addEventListener('change', () => ttSkin(sk.value, true));
+    const fb = v.querySelector('#ttfull'); if (!document.documentElement.requestFullscreen) fb.hidden = true;
+    document.addEventListener('fullscreenchange', () => { fb.textContent = document.fullscreenElement ? 'Salir de pantalla completa' : 'Pantalla completa'; });
+    if (window.ResizeObserver) { TT.ro = new ResizeObserver(() => { if (TT.on && !TT.user) ttCenter(); else if (TT.on) x27ArrowsSoon(); }); TT.ro.observe(v); }
+  }
+}
+function ttSet(on, user) {
+  on = !!on && !TT_ENGINE && !!document.getElementById('ttview');
+  if (on && MOB.on) mobSet(false, !!user);
+  TT.on = on; document.body.classList.toggle('tt', on);
+  if (user) { try { localStorage.setItem('mpc.tt', on ? '1' : '0'); } catch (e) { void e; } }
+  const b = document.getElementById('ttbtn'); if (b) { b.classList.toggle('on', on); b.textContent = on ? 'Vista normal' : 'Vista tabletop'; }
+  // the two battlefields go inside the table, or back to where they were (they keep their ids for the server)
+  const v = document.getElementById('ttview'), tbl = document.querySelector('main.table'), hand = document.getElementById('hand');
+  const opps = document.getElementById('opps'), me = document.getElementById('me');
+  if (v && tbl && hand && opps && me) { if (on) { v.appendChild(opps); v.appendChild(me); } else { tbl.insertBefore(opps, hand); tbl.insertBefore(me, hand); } }
+  TT.key = ''; TT.fit.clear(); TT.user = false; TT.pan = null; document.body.classList.remove('tt-panning');
+  if (!on) { for (const x of document.querySelectorAll('#opps .seat-b, #me .seat-b')) x.style.removeProperty('--cw'); try { FIT.clear(); } catch (e) { void e; } }
+  try { fitSeats(); } catch (e) { console.error(e); }
+  try { x27ArrowsSoon(); } catch (e) { void e; }
+}
+function ttAuto() { let v = null; try { v = localStorage.getItem('mpc.tt'); } catch (e) { void e; } return v === '1' && !MOB.on; }
+// after each drawing: where the mats go (when the players change) and how big their cards are
+function ttRefresh() {
+  if (!TT.on) return;
+  const v = document.getElementById('ttview'); if (!v) return;
+  const seats = [...v.querySelectorAll('.seat[data-seat]')];
+  const nameOf = el => { const n = el.querySelector('.who b'); return n ? n.textContent.trim() : ''; };
+  const key = seats.map(el => (el.closest('#me') ? 'm' : 'o') + el.dataset.seat + ':' + nameOf(el)).join('|');
+  if (key !== TT.key) {
+    TT.key = key; TT.fit.clear(); TT.life.clear(); TT.focus = null; TT.seen = null;
+    const opps = seats.filter(el => el.closest('#opps')).map(el => +el.dataset.seat);
+    const meEl = seats.find(el => el.closest('#me'));
+    const mats = ttLayout(opps, meEl ? +meEl.dataset.seat : null);
+    v.style.setProperty('--ttn', Math.max(1, seats.length));
+    TT.box = ttBox(mats); TT.mats = mats;
+    const fx = document.getElementById('ttfx'); if (fx) fx.innerHTML = mats.map(m => `<div class="ttfl" data-s="${m.s}"></div>`).join('');
+    const css = mats.map(m => { const el = seats.find(x => +x.dataset.seat === m.s); const sel = `#ttview .seat[data-seat="${m.s}"]>.seat-b`; return `${sel}{--x:${m.x};--y:${m.y};--w:${m.w};--h:${m.h};--fwd:${m.at[0] === 'b' ? -1 : 1}}\n${sel}>.ttcz{${m.cz === 'l' ? 'right' : 'left'}:calc(100% + ${TT_CZGAP}px)}\n${sel}::after{content:${JSON.stringify(el ? nameOf(el) : '').replace(/</g, '\\3c ')}}`; });
+    for (const m of mats) css.push(`#ttfx .ttfl[data-s="${m.s}"]{--x:${m.x};--y:${m.y};--w:${m.w};--h:${m.h}}`);
+    if (TT.box) css.push(`#ttboard{--x:${TT.box.x};--y:${TT.box.y};--w:${TT.box.w};--h:${TT.box.h}}`);
+    const ps = document.getElementById('ttpos'); if (ps) ps.textContent = css.join('\n');
+    if (!TT.user) ttCenter();
+  }
+  v.style.setProperty('--tttop', String(Math.round(ttTop(v))));
+  ttPrune(); ttFit(); ttApply(); ttLifeFx(seats); ttNewCards();
+  // the attackers move forward a little: the arrows are drawn again when they have moved
+  if (v.querySelector('.lanes [data-atkto]')) setTimeout(() => { try { x27ArrowsSoon(); } catch (e) { void e; } }, 260);
+}
+// the cards that come onto the battlefield shine for a moment (not the ones there when the view opens)
+function ttNewCards() {
+  const now = new Set([...document.querySelectorAll('#ttview .seat-b .lanes [data-cid]')].map(el => el.dataset.cid));
+  if (TT.seen) { const until = Date.now() + 1500; for (const id of now) if (!TT.seen.has(id)) TT.fresh.set(id, until); }
+  TT.seen = now; ttFreshCss();
+}
+function ttFreshCss() {
+  const t = Date.now(); for (const [id, until] of [...TT.fresh]) if (until <= t) TT.fresh.delete(id);
+  const el = document.getElementById('ttfresh'); if (el) el.textContent = ttFreshRules([...TT.fresh.keys()]);
+  clearTimeout(TT.freshT); TT.freshT = TT.fresh.size ? setTimeout(ttFreshCss, Math.max(50, Math.min(...TT.fresh.values()) - t + 20)) : 0;
+}
+// a player's mat lights up red when they lose life and green when they gain it
+function ttLifeFx(seats) {
+  for (const el of seats) {
+    const b = el.querySelector('.seat-h [data-life]'); if (!b) continue;
+    const s = el.dataset.seat, life = parseInt(b.textContent, 10); if (!Number.isFinite(life)) continue;
+    const prev = TT.life.get(s); TT.life.set(s, life);
+    if (prev == null || prev === life) continue;
+    const fl = document.querySelector(`#ttfx .ttfl[data-s="${s}"]`); if (!fl || !fl.animate) continue;
+    fl.style.setProperty('--fc', life < prev ? '#ff4d4d' : '#5fd38a');
+    fl.animate([{ opacity: 0 }, { opacity: 0.95, offset: 0.15 }, { opacity: 0 }], { duration: 1300, easing: 'ease-out' });
+  }
+}
+// the cards moved by hand that are no longer on the battlefield go back to their rows when they return
+function ttPrune() {
+  let ch = false;
+  for (const cid of [...TT.pos.keys()]) if (!document.querySelector(`#ttview .seat-b .lanes [data-cid="${cid}"]`)) { TT.pos.delete(cid); ch = true; }
+  if (ch) ttCardsCss();
+}
+function ttCardsCss() { const el = document.getElementById('ttcards'); if (el) el.textContent = ttCardsRules(TT.pos); }
+function ttSkin(v, user) {
+  if (!['verde', 'madera', 'azul', 'negro'].includes(v)) v = 'verde';
+  TT.skin = v; const tv = document.getElementById('ttview'); if (tv) tv.dataset.skin = v;
+  const sk = document.getElementById('ttskin'); if (sk && sk.value !== v) sk.value = v;
+  if (user) { try { localStorage.setItem('mpc.ttskin', v); } catch (e) { void e; } }
+}
+// each battlefield: the biggest cards that fit on its mat
+function ttFit() {
+  let on = false;
+  try {
+    for (const seat of document.querySelectorAll('#ttview .seat[data-seat]')) {
+      const b = seat.querySelector(':scope > .seat-b'); if (!b) continue;
+      const key = [TT.key, b.querySelectorAll('.slot').length, b.querySelectorAll('.slot.tp').length, b.querySelectorAll('.stack,.cmdrow,.lane:not(.empty)').length, b.children.length].join(',');
+      const prev = TT.fit.get(seat.dataset.seat);
+      if (prev && prev.key === key) { if (b.style.getPropertyValue('--cw') !== prev.cw + 'px') b.style.setProperty('--cw', prev.cw + 'px'); continue; }
+      if (!on) { document.body.classList.add('fitting', 'tt-fit'); on = true; }
+      const fits = cw => { b.style.setProperty('--cw', cw + 'px'); return b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1; };
+      let lo = 28, hi = 190;
+      if (fits(lo)) { while (hi - lo > 2) { const m = (lo + hi) >> 1; if (fits(m)) lo = m; else hi = m; } }
+      b.style.setProperty('--cw', lo + 'px'); TT.fit.set(seat.dataset.seat, { key, cw: lo });
+    }
+  } finally { if (on) document.body.classList.remove('fitting', 'tt-fit'); }
+}
+function ttApply() {
+  const v = document.getElementById('ttview'); if (!v) return;
+  v.style.setProperty('--tz', String(TT.z)); v.style.setProperty('--tpx', String(Math.round(TT.px * 10) / 10)); v.style.setProperty('--tpy', String(Math.round(TT.py * 10) / 10));
+  try { x27ArrowsSoon(); } catch (e) { void e; }
+}
+// the bottom of the headers: the table is seen under them
+function ttTop(v) { const r = v.getBoundingClientRect(); let top = 0; for (const h of v.querySelectorAll('.seat-h')) top = Math.max(top, h.getBoundingClientRect().bottom - r.top - v.clientTop); return top; }
+function ttCenter(anim) {
+  const v = document.getElementById('ttview'); if (!v || !TT.box || !v.clientWidth || !v.clientHeight) return;
+  // a strip at the bottom is left for the zoom buttons
+  const t = ttCenterOn(TT.box, v.clientWidth, v.clientHeight - 40, ttTop(v), 10); TT.user = false; TT.focus = null;
+  if (anim) ttGo(t); else { cancelAnimationFrame(TT.anim); TT.anim = 0; Object.assign(TT, t); ttApply(); }
+}
+function ttFocus(s) {
+  const v = document.getElementById('ttview'); const m = TT.mats.find(x => x.s === s); if (!v || !m || !v.clientWidth) return;
+  TT.user = true; TT.focus = s; ttGo(ttCenterOn(ttMatBox(m), v.clientWidth, v.clientHeight - 40, ttTop(v), 10));
+}
+// a short movement towards a view (z, px, py)
+function ttGo(t) {
+  cancelAnimationFrame(TT.anim); TT.anim = 0;
+  if (document.hidden) { Object.assign(TT, { z: t.z, px: t.px, py: t.py }); ttApply(); return; }
+  const a = { z: TT.z, px: TT.px, py: TT.py }, t0 = performance.now();
+  const step = now => {
+    const k = Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3);
+    TT.z = a.z + (t.z - a.z) * e; TT.px = a.px + (t.px - a.px) * e; TT.py = a.py + (t.py - a.py) * e; ttApply();
+    TT.anim = k < 1 ? requestAnimationFrame(step) : 0;
+  };
+  TT.anim = requestAnimationFrame(step);
+}
+function ttZoom(f, mx, my) { cancelAnimationFrame(TT.anim); TT.anim = 0; Object.assign(TT, ttZoomAt(TT, mx, my, f)); TT.user = true; ttApply(); }
+function ttWheel(e) {
+  if (!TT.on || e.target.closest('#ttctl')) return;
+  e.preventDefault();
+  const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+  const v = e.currentTarget, r = v.getBoundingClientRect();
+  ttZoom(Math.exp(-Math.max(-300, Math.min(300, d)) * 0.0015), e.clientX - r.left - v.clientLeft, e.clientY - r.top - v.clientTop);
+}
+function ttCtl(e) {
+  const b = e.target.closest('[data-tt]'); if (!b) return;
+  const v = document.getElementById('ttview'); const top = ttTop(v);
+  if (b.dataset.tt === 'fit') { ttCenter(true); return; }
+  if (b.dataset.tt === 'sort') { TT.pos.clear(); ttCardsCss(); return; }
+  if (b.dataset.tt === 'full') { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); return; }
+  ttZoom(b.dataset.tt === 'in' ? 1.25 : 0.8, v.clientWidth / 2, top + (v.clientHeight - top) / 2);
+}
+// dragging the background of the table moves it; a press that does not move is an ordinary click
+function ttDown(e) {
+  if (!TT.on || !e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
+  if (!(e.target instanceof Element) || e.target.closest(TT_NOPAN)) return;
+  TT.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, px: TT.px, py: TT.py, on: false };
+  if (e.button === 1) e.preventDefault();
+}
+function ttPanEnd(e) {
+  const p = TT.pan; if (!p || (e && e.pointerId !== p.id)) return;
+  TT.pan = null;
+  if (p.on) { document.body.classList.remove('tt-panning'); TT.eat = Date.now() + 600; }
+}
+window.addEventListener('pointermove', e => {
+  const p = TT.pan; if (!p || e.pointerId !== p.id) return;
+  if (e.pointerType === 'mouse' && !(e.buttons & 5)) { ttPanEnd(e); return; }
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  if (!p.on) { if (Math.hypot(dx, dy) < 6) return; p.on = true; document.body.classList.add('tt-panning'); try { document.getElementById('preview').hidden = true; } catch (err) { void err; } }
+  e.preventDefault();
+  if (TT.anim) { cancelAnimationFrame(TT.anim); TT.anim = 0; p.px = TT.px - dx; p.py = TT.py - dy; }
+  TT.px = p.px + dx; TT.py = p.py + dy; TT.user = true; ttApply();
+}, { passive: false });
+window.addEventListener('pointerup', ttPanEnd);
+window.addEventListener('pointercancel', ttPanEnd);
+// double click on a mat: closer to that player; again, or on the table: the whole table
+function ttDbl(e) {
+  if (!TT.on || !(e.target instanceof Element) || e.target.closest(TT_NOPAN)) return;
+  const el = e.target.closest('.seat[data-seat]'); const s = el ? +el.dataset.seat : null;
+  if (s == null || TT.focus === s) ttCenter(true); else ttFocus(s);
+}
+window.addEventListener('keydown', e => {
+  if (!TT.on || e.ctrlKey || e.metaKey || e.altKey || !/^[0-4]$/.test(e.key)) return;
+  const t = e.target; if (t instanceof Element && t.closest('input,textarea,select,[contenteditable="true"]')) return;
+  const s = ttKeyTarget(TT.mats, e.key); if (s === undefined) return;
+  e.preventDefault();
+  if (s === null || TT.focus === s) ttCenter(true); else ttFocus(s);
+});
+/* moving your cards by hand on the table: on your own mat they stay where you leave them (only on this screen);
+   on anything else (your graveyard, your hand, another table…) they do what dropping them there does */
+const TTD = { st: null, ghost: null, zone: null };
+function ttCardDown(e) {
+  if (!TT.on || e.button !== 0 || !e.isPrimary || !(e.target instanceof Element)) return;
+  const ce = e.target.closest('#ttview .seat-b [data-cid][draggable="true"]'); if (!ce) return;
+  TTD.st = { id: e.pointerId, x: e.clientX, y: e.clientY, cid: +ce.dataset.cid, el: ce, drag: false };
+}
+function ttDropZone(x, y) { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest('[data-drop]') : null; }
+function ttCardEnd(e) {
+  const st = TTD.st; TTD.st = null; if (!st) return;
+  if (TTD.ghost) TTD.ghost.remove(); TTD.ghost = null; TTD.zone = null;
+  document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok'));
+  if (st.unit) st.unit.classList.remove('ttlift');
+  if (!st.drag || !e) return;
+  TT.eat = Date.now() + 600;
+  const z = ttDropZone(e.clientX, e.clientY); if (!z) return;
+  if (st.onBf && z.dataset.drop === 'bf' && z.dataset.seat === st.seat) {
+    const mat = z.querySelector(':scope > .seat-b'); if (!mat) return;
+    const r = mat.getBoundingClientRect();
+    const w = mat.clientWidth, h = mat.clientHeight, uw = st.w / TT.z, uh = st.h / TT.z;
+    const x = Math.max(0, Math.min(w - uw, (e.clientX - st.ox - r.left) / TT.z - mat.clientLeft));
+    const y = Math.max(0, Math.min(h - uh, (e.clientY - st.oy - r.top) / TT.z - mat.clientTop));
+    TT.pos.set(st.key, { x, y, kind: st.kind }); ttCardsCss(); return;
+  }
+  try { mobDDrop(z, st.cid, e.clientX); } catch (err) { console.error(err); }
+}
+window.addEventListener('pointermove', e => {
+  const st = TTD.st; if (!st || e.pointerId !== st.id) return;
+  if (e.pointerType === 'mouse' && !(e.buttons & 1)) { ttCardEnd(null); return; }
+  if (!st.drag) {
+    if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 6) return;
+    const slot = st.el.isConnected ? st.el.closest('.slot') : null; if (!slot) { TTD.st = null; return; }
+    const unit = slot.parentElement && slot.parentElement.matches('.stack.att') ? slot.parentElement : slot;
+    const r = unit.getBoundingClientRect();
+    Object.assign(st, { unit, kind: unit === slot ? 'slot' : 'att', ox: st.x - r.left, oy: st.y - r.top, w: r.width, h: r.height, onBf: !!unit.closest('.lanes'), seat: (unit.closest('.seat[data-seat]') || { dataset: {} }).dataset.seat });
+    const last = unit.lastElementChild && unit.lastElementChild.querySelector('[data-cid]');
+    st.key = st.kind === 'att' && last ? +last.dataset.cid : st.cid;
+    const g = document.createElement('div'); g.id = 'ttghost';
+    g.style.cssText = `position:fixed;z-index:400;left:0;top:0;pointer-events:none;transform-origin:0 0;--cw:${getComputedStyle(unit).getPropertyValue('--cw')};opacity:.92;filter:drop-shadow(0 10px 16px #000a)`;
+    g.innerHTML = unit.outerHTML; document.body.appendChild(g); TTD.ghost = g;
+    unit.classList.add('ttlift'); st.drag = true;
+    try { document.getElementById('preview').hidden = true; } catch (err) { void err; }
+  }
+  e.preventDefault();
+  TTD.ghost.style.transform = `translate(${e.clientX - st.ox}px,${e.clientY - st.oy}px) scale(${TT.z})`;
+  const z = ttDropZone(e.clientX, e.clientY);
+  if (z !== TTD.zone) { document.querySelectorAll('.dropok').forEach(x => x.classList.remove('dropok')); if (z) z.classList.add('dropok'); TTD.zone = z; }
+}, { passive: false });
+window.addEventListener('pointerup', e => { if (TTD.st && e.pointerId === TTD.st.id) ttCardEnd(e); });
+window.addEventListener('pointercancel', e => { if (TTD.st && e.pointerId === TTD.st.id) ttCardEnd(null); });
+// the cards on the table are moved with the pointer (above), not with the browser's dragging
+window.addEventListener('dragstart', e => { if (TT.on && e.target instanceof Element && e.target.closest('#ttview .seat-b')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+// the click that ends moving the table does nothing (neither here nor on the server)
+window.addEventListener('click', e => { if (TT.eat && Date.now() < TT.eat) { TT.eat = 0; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+{ const _nl40 = netIsLocal; netIsLocal = function (t) { return _nl40.apply(this, arguments) || (TT.eat > Date.now()) || !!(t && t.closest && t.closest('#ttbtn,#ttctl')); }; }
+{ const _fs40 = fitSeats; fitSeats = function () { if (TT.on) { if (ME === 0) { try { ttRefresh(); } catch (e) { console.error('vista tabletop', e); } } try { x27ArrowsSoon(); } catch (e) { void e; } return; } return _fs40.apply(this, arguments); }; }
+// the command zones: the opponents' row is marked, and yours is added to your battlefield (hidden outside this view;
+// in the normal view your commander is still in the «Mando» box next to your hand)
+function ttCmdRow(s, me) {
+  const p = G && G.p[s]; if (!p) return '';
+  const cmd = (p.cmdz || []).map(id => G.cards[id]).filter(Boolean); if (!cmd.length) return '';
+  const tax = cmd.some(c => p.cmdCasts[c.id]) ? ' · impuesto ' + cmd.map(c => (cmd.length > 1 ? esc(D(c).name.split(',')[0]) + ' ' : '') + '+' + 2 * (p.cmdCasts[c.id] || 0)).join(' · ') : '';
+  return `<div class="cmdrow ttcz${me ? ' ttme' : ''}"><span class="lbl">Zona de mando${tax}</span>${cmd.map(c => cardHTML(c)).join('')}</div>`;
+}
+{ const _sh40 = seatHTML; seatHTML = function (s) { const h = _sh40.apply(this, arguments); return h.replace('<div class="cmdrow"><span class="lbl">Zona de mando', '<div class="cmdrow ttcz"><span class="lbl">Zona de mando'); }; }
+{ const _mh40 = meHTML; meHTML = function () { const h = _mh40.apply(this, arguments); try { const row = ttCmdRow(ME, true); return row ? h.replace('<div class="seat-b">', '<div class="seat-b">' + row) : h; } catch (e) { console.error(e); return h; } }; }
+// the phone view and the tabletop view are not used at the same time
+{ const _ms40 = mobSet; mobSet = function (on, user) { if (on && TT.on) ttSet(false, !!user); return _ms40.apply(this, arguments); }; }
+try { ttBuild(); if (ttAuto()) ttSet(true, false); } catch (e) { console.error('vista tabletop', e); }
 </script>
 
 <script src="/config.js"></script>
