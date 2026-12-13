@@ -27,9 +27,9 @@ test('the two new decks: commander and 100 cards', () => {
   }
 });
 
-test('every deck that is not from Picón, Joaquín or the first sample decks is in «miguel»', () => {
+test('every deck that is not from Picón, Joaquín, CDH or the first sample decks is in «miguel»', () => {
   for (const d of PRESETS.filter(Boolean)) {
-    const want = /^p-picon|^p-eowyn/.test(d.id) ? 'piconcd' : /\(Joaquin\)$/.test(d.name) ? 'joaquin' : 'miguel';
+    const want = /^p-cdh-/.test(d.id) ? 'CDH' : /^p-picon|^p-eowyn/.test(d.id) ? 'piconcd' : /\(Joaquin\)$/.test(d.name) ? 'joaquin' : 'miguel';
     assert.equal(d.group, want, d.id);
   }
   const keyName = run({}, slice('const keyName =', '\n') + '\nreturn keyName;');
