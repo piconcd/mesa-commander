@@ -25877,6 +25877,796 @@ function ttCmdRow(s, me) {
 // the phone view and the tabletop view are not used at the same time
 { const _ms40 = mobSet; mobSet = function (on, user) { if (on && TT.on) ttSet(false, !!user); return _ms40.apply(this, arguments); }; }
 try { ttBuild(); if (ttAuto()) ttSet(true, false); } catch (e) { console.error('vista tabletop', e); }
+/* =====================================================================
+   Tanda 41: the cards most played in Commander that did not work yet (EDHREC top 1.000) and the planeswalkers.
+   Part 1: untapping in other players' untap steps, extra draws, winning with an empty library, devotion gods,
+   «one or more … enter» draws, extra mana from lands, tutors, rituals, counters of one color and other single effects.
+   ===================================================================== */
+const l41T = () => G.turnsTaken;
+const l41Cols = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+const l41Num = w => { const n = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[w]; return n != null ? n : (+w || 0); };
+const l41Lib = s => G.p[s].lib.map(id => G.cards[id]).filter(Boolean);
+const l41Gy = s => G.p[s].gy.map(id => G.cards[id]).filter(Boolean);
+const l41Hand = s => G.p[s].hand.map(id => G.cards[id]).filter(Boolean);
+const l41Pow = c => (c && c.zone === 'bf' && isCreature(c)) ? P(c) : basePT(D(c).power);
+const l41Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 41', e); return undefined; } };
+
+/* ---------- static and triggered lines ---------- */
+function l41Line(a, l) {
+  const t = l29T(l); let m;
+  // Seedborn Muse, Unwinding Clock, Drumbellower
+  if ((m = t.match(/^untap all (permanents|artifacts|creatures) you control during each other player's untap step$/))) return l31Flag(a, 'l41Seed', m[1]);
+  // Howling Mine
+  if (/^at the beginning of each player's draw step, if ~ is untapped, that player draws an additional card$/.test(t)) return l31Flag(a, 'l41Mine', 'untapped');
+  // Laboratory Maniac, Jace, Wielder of Mysteries
+  if (/^if you would draw a card while your library has no cards in it, you win the game instead$/.test(t)) return l31Flag(a, 'l41LabMan');
+  // Theros gods: «as long as your devotion to red is less than five, ~ isn't a creature»
+  if ((m = t.match(/^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/))) {
+    const cols = [l41Cols[m[1]]]; if (m[2]) cols.push(l41Cols[m[2]]); const need = l41Num(m[3]); if (!need) return false;
+    cols.l41Need = need; a.devotionNC = cols; return true;
+  }
+  // Welcoming Vampire, Enduring Innocence, Tocasia's Welcome
+  if ((m = t.match(/^whenever one or more (other )?creatures you control with (power|mana value) (\d+) or less enter, (.+?)\. this ability triggers only once each turn$/))) {
+    const ops = parseEffects(m[4]); if (!ops.length) return false; const other = !!m[1], st = m[2], n = +m[3];
+    return x26Trig(a, { ev: 'enter', who: 'you', types: ['creature'], other, run: (x, info) => { const c = info.c; if (!c || !isCreature(c) || (other && c.id === x.id)) return; if ((st === 'power' ? l41Pow(c) : (D(c).cmc || 0)) > n) return; if (!x26TurnOnce(x, 'l41one')) return; trigger(x, ops, { entered: c }); } });
+  }
+  // Mentor of the Meek
+  if ((m = t.match(/^whenever another creature you control with power (\d+) or less enters, (.+)$/))) {
+    const ops = parseEffects(m[2]); if (!ops.length) return false; const n = +m[1];
+    return x26Trig(a, { ev: 'enter', who: 'you', types: ['creature'], other: true, run: (x, info) => { const c = info.c; if (!c || c.id === x.id || !isCreature(c) || l41Pow(c) > n) return; trigger(x, ops, { entered: c }); } });
+  }
+  // Crypt Ghast, Nirkana Revenant: «whenever you tap a swamp for mana, add an additional {b}»
+  if ((m = t.match(/^whenever you tap an? (forest|island|swamp|mountain|plains) for mana, add an additional \{([wubrg])\}$/))) return l31Flag(a, 'l41LandBonus', { type: m[1], col: m[2].toUpperCase() });
+  // Mirari's Wake, Zendikar Resurgent: «whenever you tap a land for mana, add one mana of any type that land produced»
+  if (/^whenever you tap a land for mana, add one mana of any type that land produced$/.test(t)) return l31Flag(a, 'l41LandEcho');
+  // Rhythm of the Wild
+  if ((m = t.match(/^nontoken creatures you control have riot$/))) return l31Flag(a, 'l31Riot', 'nontoken creature you control');
+  return false;
+}
+{ const _el41 = eoeLine; eoeLine = function (a, l, PE) { try { if (l41Line(a, l)) return true; } catch (e) { console.error('l41Line', l, e); } return _el41.apply(this, arguments); }; }
+
+// devotion with a number other than seven: the gods count as if the missing devotion were there
+{ const _dv41 = devotion; devotion = function (s, cols) { const r = _dv41.apply(this, arguments); return cols && cols.l41Need ? r + (7 - cols.l41Need) : r; }; }
+// untap step: the permanents of the players who control Seedborn Muse untap too
+{ const _bt41 = beginTurn; beginTurn = function (s) {
+  const r = _bt41.apply(this, arguments);
+  l41Ok(() => {
+    for (const o of aliveSeats()) {
+      if (o === s) continue; const ks = new Set(permsOf(o).map(x => AB(x).l41Seed).filter(Boolean)); if (!ks.size) continue;
+      let k = 0;
+      for (const c of permsOf(o)) {
+        if (!c.tapped || c.frozen || (c.mods && c.mods.noUntap) || AB(c).noUntapSelf) continue;
+        if (!(ks.has('permanents') || (ks.has('artifacts') && isType(c, 'artifact')) || (ks.has('creatures') && isCreature(c)))) continue;
+        untapPerm(c); k++;
+      }
+      if (k) log(`${pn(o)} endereza ${k} permanente${k === 1 ? '' : 's'} en el paso de enderezar de ${pn(s)} (${[...ks].map(x => ({ permanents: 'Seedborn Muse', artifacts: 'Unwinding Clock', creatures: 'Drumbellower' })[x]).join(', ')}).`);
+    }
+  });
+  return r;
+}; }
+// draw step: Howling Mine
+{ const _xd41 = xDrawStep; xDrawStep = function (s) {
+  const r = _xd41.apply(this, arguments);
+  l41Ok(() => { for (const x of permsAll()) if (AB(x).l41Mine && !x.tapped && alive(s)) { drawCards(s, 1); log(`${cn(x)}: ${pn(s)} roba una carta adicional.`); } });
+  return r;
+}; }
+// Laboratory Maniac: drawing from an empty library wins the game
+{ const _dc41 = drawCards; drawCards = function (s, n = 1, silent) {
+  if (G && G.p[s] && !G.over && permsOf(s).some(x => AB(x).l41LabMan)) {
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      if (!G.p[s].lib.length) { const w = permsOf(s).find(x => AB(x).l41LabMan); l41Win(s, w ? D(w).name : 'Laboratory Maniac'); return k; }
+      k += _dc41.call(this, s, 1, silent) || 0;
+    }
+    return k;
+  }
+  return _dc41.apply(this, arguments);
+}; }
+function l41Win(s, why) {
+  if (!G || G.over || !alive(s)) return;
+  log(`${pn(s)} gana la partida (${esc(why)}).`, 'good');
+  for (const o of oppsOf(s)) if (alive(o)) G.p[o].life = Math.min(G.p[o].life, 0);
+  sba();
+}
+// extra mana from lands: Crypt Ghast, High Tide, Mirari's Wake
+{ const _bm41 = bonusMana; bonusMana = function (c, s) {
+  const out = _bm41.apply(this, arguments);
+  l41Ok(() => {
+    if (!isLand(c)) return;
+    for (const x of permsOf(s)) { const b = AB(x).l41LandBonus; if (b && isType(c, b.type)) out.push([b.col]); if (AB(x).l41LandEcho) { const pc = producedColors(c, s); if (pc.length) out.push(pc); } }
+    const ht = G.l41Tide; if (ht && ht.t === l41T() && isType(c, 'island')) for (let i = 0; i < ht.n; i++) out.push(['U']);
+  });
+  return out;
+}; }
+
+/* ---------- ops ---------- */
+// High Tide
+l31Op('l41Tide', 'Hasta el final del turno, cada Isla girada para maná añade {U} adicional', function (op, ctx) { if (!G.l41Tide || G.l41Tide.t !== l41T()) G.l41Tide = { t: l41T(), n: 0 }; G.l41Tide.n++; log('Marea alta: hasta el final del turno, cada Isla añade {U} adicional.', 'good'); });
+// Cabal Ritual (threshold), Rite of Flame, Jeska's Will
+const l41AddMana = (s, col, n, why) => { const p = G.p[s]; p.pool = p.pool || []; for (let i = 0; i < n; i++) p.pool.push({ src: -1, cols: [col], cre: false }); if (n) log(`${pn(s)} añade ${n} de maná {${col}}${why ? ' (' + why + ')' : ''}.`); };
+l31Op('l41Thresh', op => `Umbral: añade ${op.n} {${op.col}} más si hay siete o más cartas en tu cementerio`, function (op, ctx) { if (G.p[ctx.seat].gy.length >= 7) l41AddMana(ctx.seat, op.col, op.n, 'umbral'); });
+l31Op('l41RiteFlame', 'Añade {R}{R} y {R} por cada Rite of Flame en los cementerios', function (op, ctx) { const n = G.p.reduce((a, p) => a + p.gy.filter(id => G.cards[id] && D(G.cards[id]).name === 'Rite of Flame').length, 0); l41AddMana(ctx.seat, 'R', 2 + n); });
+EOE_TGT.l41Jeska = { valid: (op, ctx, x) => !!(x && x.pl != null && x.pl !== ctx.seat && alive(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => G.p[o].hand.length); return o == null ? null : { pl: o }; } };
+l31Op('l41Jeska', 'Añade {R} por cada carta en la mano de un oponente objetivo', function (op, ctx, t) { if (t && t.pl != null) l41AddMana(ctx.seat, 'R', G.p[t.pl].hand.length, 'mano de ' + G.p[t.pl].name); });
+// Return of the Wildspeaker
+l31Op('l41DrawPowNH', 'Roba tantas cartas como la mayor fuerza entre tus criaturas no Humano', function (op, ctx) { const s = ctx.seat; const n = Math.max(0, ...permsOf(s).filter(c => isCreature(c) && !isType(c, 'human')).map(P)); if (n > 0) { drawCards(s, n); log(`${pn(s)} roba ${n} carta${n === 1 ? '' : 's'}.`); } });
+// Unnatural Growth: double power and toughness until end of turn
+l31Op('l41Double', 'Duplica la fuerza y la resistencia de tus criaturas hasta el final del turno', function (op, ctx) { const l = permsOf(ctx.seat).filter(isCreature); for (const c of l) { const p = Math.max(0, P(c)), q = Math.max(0, T(c)); c.tp += p; c.tt += q; } if (l.length) log(`Las criaturas de ${pn(ctx.seat)} duplican su fuerza y resistencia.`, 'good'); });
+// «if you control no snakes, …», «if you control seven or more lands with different names, …»
+l31Op('l41If', op => `Si ${op.cond === 'noType' ? 'no controlas ningún ' + op.type : 'controlas siete o más tierras con nombres distintos'}: ${op.ops.map(opText).join(', ')}`, function (op, ctx) {
+  const s = ctx.seat; let ok = false;
+  if (op.cond === 'noType') ok = !permsOf(s).some(c => isType(c, op.type));
+  if (op.cond === 'names7') ok = new Set(permsOf(s).filter(isLand).map(c => D(c).name)).size >= 7;
+  if (ok) l31Run(op.ops, ctx);
+});
+// tutors
+l31Op('l41Tutor', op => `Buscar ${op.cnt > 1 ? 'hasta ' + op.cnt + ' cartas' : 'una carta'} de ${op.f}${op.pow != null ? ' de fuerza ' + op.pow + ' o menos' : ''}${op.mvX ? ' de valor de maná X o menos' : ''} y ${({ top: 'ponerla encima de tu biblioteca', hand: 'ponerla en tu mano', gy: 'ponerlas en tu cementerio', bf: 'ponerla en el campo' })[op.to]}`,
+  function (op, ctx) { return l41TutorRun(op, ctx, null); },
+  async function (op, pr) { return l41TutorRun(op, pr.ctx, pr); });
+async function l41TutorRun(op, ctx, pr) {
+  const s = ctx.seat; const src = l28Src(ctx); let X = op.mvX ? (ctx.x != null ? ctx.x : (src && src.xVal) || 0) : null; if (op.mvX && op.plus) X = (ctx.l41SacMv || 0) + op.plus; if (op.mvX && typeof op.n === 'number') X = op.n;
+  const ok = c => typeMatchDef(D(c), op.f, c) && (op.pow == null || basePT(D(c).power) <= op.pow) && (X == null || (D(c).cmc || 0) <= X);
+  const pool = () => [...l41Lib(s).filter(ok), ...(op.gyToo ? l41Gy(s).filter(ok) : [])];
+  const got = [];
+  for (let i = 0; i < (op.cnt || 1); i++) {
+    const list = pool().filter(c => !got.includes(c)); if (!list.length) break;
+    let c;
+    if (!pr) c = op.to === 'gy' ? bestBy(list, x => value(x) + (abOf(D(x)).dies.length ? 2 : 0)) : bestBy(list, x => value(x) + (D(x).cmc || 0) * 0.3);
+    else c = __R(ME, G, await pickFromList(list, `${pr.title}: elige ${op.cnt > 1 ? 'una carta (' + (i + 1) + ' de hasta ' + op.cnt + ')' : 'la carta'}`));
+    if (!c) break; got.push(c);
+  }
+  const fromLib = got.some(c => c.zone === 'lib') || !op.gyToo;
+  for (const c of got) if (op.to === 'top') { /* after the shuffle */ } else if (op.to === 'bf') moveCard(c, 'bf', { ctl: s }); else moveCard(c, op.to);
+  if (fromLib) shuffle(G.p[s].lib);
+  for (const c of got) if (op.to === 'top') moveCard(c, 'lib', { pos: 'top' });
+  log(`${pn(s)} busca ${got.length ? got.map(cn).join(', ') : 'y no encuentra nada'}${got.length ? ' y ' + (got.length > 1 ? 'las pone' : 'la pone') + ({ top: ' encima de su biblioteca', hand: ' en su mano', gy: ' en su cementerio', bf: ' en el campo' })[op.to] : ''}.`);
+  if (op.x10 && X >= 10) { for (const c of permsOf(s).filter(isCreature)) { c.tp += X; c.tt += X; c.tkw.push('haste'); } log(`X es 10 o más: las criaturas de ${pn(s)} obtienen +${X}/+${X} y prisa.`, 'good'); }
+  render();
+}
+// Eldritch Evolution: the mana value of the creature sacrificed as cost
+{ const _sacX41 = sacrifice; sacrifice = function (c) { try { if (G && c && c.zone === 'bf') G.l41LastSac = { mv: D(c).cmc || 0, t: l41T(), s: c.ctl }; } catch (e) { console.error(e); } return _sacX41.apply(this, arguments); }; }
+l31Op('l41Evolve', 'Buscar una criatura de valor de maná hasta 2 más que la sacrificada y ponerla en el campo; exiliar este hechizo',
+  function (op, ctx) { const z = G.l41LastSac; const c = l28Src(ctx); if (c) c.l41ExileSelf = true; l41TutorRun({ f: 'creature', to: 'bf', mvX: true, plus: 2 }, Object.assign({}, ctx, { l41SacMv: z && z.s === ctx.seat ? z.mv : 0 }), null); },
+  async function (op, pr) { const z = G.l41LastSac; { const c0 = l28Src(pr.ctx); if (c0) c0.l41ExileSelf = true; } __R(ME, G, await l41TutorRun({ f: 'creature', to: 'bf', mvX: true, plus: 2 }, Object.assign({}, pr.ctx, { l41SacMv: z && z.s === pr.ctx.seat ? z.mv : 0 }), pr)); });
+// counters of one color (Pyroblast, Red Elemental Blast): l27Counter with a color
+{ const _l27c41 = l27Counter; l27Counter = function (op, s, c, x) { if (op && op.l41Col) return (D(c).colors || []).includes(op.l41Col); return _l27c41.apply(this, arguments); }; }
+// Living Death
+l31Op('l41LivingDeath', 'Cada jugador exilia las criaturas de su cementerio, sacrifica sus criaturas y pone en el campo las exiliadas', function (op, ctx) {
+  const ex = {};
+  for (const s of aliveSeats()) { ex[s] = l41Gy(s).filter(isCreatureCard); for (const c of ex[s]) moveCard(c, 'exile'); }
+  for (const s of aliveSeats()) for (const c of permsOf(s).filter(isCreature)) sacrifice(c);
+  for (const s of aliveSeats()) for (const c of ex[s]) if (c.zone === 'exile') moveCard(c, 'bf', { ctl: s });
+  log('Living Death: las criaturas de los cementerios vuelven al campo y las del campo van al cementerio.', 'good');
+});
+// Chandra's Ignition
+EOE_TGT.l41Ignition = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && isCreature(c)); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(isCreature), c => P(c)) || null };
+l31Op('l41Ignition', 'Una criatura tuya hace daño igual a su fuerza a cada otra criatura y a cada oponente', function (op, ctx, t) {
+  if (!t || t.zone !== 'bf' || !isCreature(t)) return; const n = P(t); if (n <= 0) return;
+  for (const c of permsAll().filter(x => isCreature(x) && x.id !== t.id)) dealDamage(c, n, t);
+  for (const o of oppsOf(ctx.seat)) if (alive(o)) damagePlayer(o, n, t);
+  log(`${cn(t)} hace ${n} de daño a cada otra criatura y a cada oponente.`, 'bad'); sba();
+});
+// Adeline: one token attacking each opponent
+l31Op('l41Adeline', 'Por cada oponente, una ficha 1/1 Humano blanca girada y atacando a ese jugador', function (op, ctx) {
+  const s = ctx.seat;
+  for (const o of oppsOf(s)) { if (!alive(o) || tokenCap(s)) continue; const mult = fxTokMult(s); for (let i = 0; i < mult; i++) { const tk = makeToken(s, { name: 'Human', p: 1, t: 1, colors: ['W'], kws: [], tapped: true }); if (tk && G.phase === 'combat') (G.fxAddAtk ||= []).push({ id: tk.id, to: o }); } }
+  log(`${pn(s)} crea una ficha 1/1 Humano girada y atacando por cada oponente.`);
+});
+// Ancient Copper Dragon
+l31Op('l41D20Treasure', 'Tira un d20 y crea tantos Tesoros como el resultado', function (op, ctx) { const n = 1 + rnd(20); log(`${pn(ctx.seat)} tira un d20: ${n}.`); applyOp({ k: 'treasure', n }, ctx, null); });
+// Old Gnawbone, Brash Taunter, Terror of the Peaks: «that much» / «that creature's power»
+l31Op('l41TreasAmt', 'Crea tantos Tesoros como el daño hecho', function (op, ctx) { const n = ctx.amount || 0; if (n > 0) applyOp({ k: 'treasure', n }, ctx, null); });
+EOE_TGT.l41Taunt = { valid: (op, ctx, x) => !!(x && x.pl != null && x.pl !== ctx.seat && alive(x.pl)), target: (op, ctx) => { const o = weakestOpp(ctx.seat); return o == null ? null : { pl: o }; } };
+l31Op('l41Taunt', 'Hace esa misma cantidad de daño a un oponente objetivo', function (op, ctx, t) { const n = ctx.amount || 0, src = l28Src(ctx); if (t && t.pl != null && n > 0) { damagePlayer(t.pl, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a ${pn(t.pl)}.`, 'bad'); sba(); } });
+// Mask of Memory: «you may draw two cards. if you do, discard a card»
+l31Op('l41Loot2', 'Puedes robar dos cartas; si lo haces, descarta una', function (op, ctx) { applyOp({ k: 'draw', n: 2 }, ctx, null); applyOp({ k: 'selfDiscard', n: 1 }, ctx, null); },
+  async function (op, pr) { if (!__R(ME, G, await askYesNo(`${pr.title}: ¿robar dos cartas y descartar una?`, ''))) return; __R(ME, G, await l31Sub([{ k: 'draw', n: 2 }, { k: 'selfDiscard', n: 1 }], pr)); });
+// Tribute to the World Tree: the creature that entered
+l31Op('l41Tribute', 'Si su fuerza es 3 o más, roba una carta; si no, dos contadores +1/+1 en ella', function (op, ctx) { const c = ctx.entered; if (!c) return; if (l41Pow(c) >= 3) { drawCards(ctx.seat, 1); log(`${pn(ctx.seat)} roba una carta (${cn(c)} tiene fuerza 3 o más).`); } else if (c.zone === 'bf') { addCounters(c, 2, 'p1', true); log(`${cn(c)} recibe dos contadores +1/+1.`); } });
+// Spelunking
+l31Op('l41Spelunk', 'Roba una carta; puedes poner una tierra de tu mano en el campo (Cueva: ganas 4 vidas)', function (op, ctx) { return l41SpelunkRun(ctx, null); }, async function (op, pr) { return l41SpelunkRun(pr.ctx, pr); });
+async function l41SpelunkRun(ctx, pr) {
+  const s = ctx.seat; drawCards(s, 1); const lands = l41Hand(s).filter(isLand); if (!lands.length) return;
+  const c = pr ? __R(ME, G, await pickFromList(lands, `${pr.title}: puedes poner una tierra en el campo (cierra para no poner ninguna)`)) : bestBy(lands, x => value(x));
+  if (!c) return; moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(c)} en el campo.`);
+  if (isType(c, 'cave')) { gainLife(s, 4); log(`${pn(s)} gana 4 vidas (Cueva).`, 'good'); }
+}
+// Sword of Feast and Famine
+l31Op('l41FeastFamine', 'Ese jugador descarta una carta y enderezas todas tus tierras', function (op, ctx) { const o = ctx.that; if (o != null && G.p[o] && alive(o)) applyOp({ k: 'eachDiscard', who: 'that', n: 1 }, Object.assign({}, ctx), null); l41Discard1(o); for (const c of permsOf(ctx.seat).filter(isLand)) untapPerm(c); log(`${pn(ctx.seat)} endereza sus tierras.`); });
+function l41Discard1(o) { /* the discard itself is done by eachDiscard; kept for clarity */ }
+// Disrupt Decorum
+l31Op('l41GoadAll', 'Provoca a todas las criaturas que no controlas', function (op, ctx) { const s = ctx.seat; const l = permsAll().filter(c => isCreature(c) && c.ctl !== s); for (const c of l) c.goad = { by: s }; log(`${pn(s)} provoca a ${l.length} criatura${l.length === 1 ? '' : 's'}.`); });
+// Second Harvest
+l31Op('l41Harvest', 'Por cada ficha que controlas, crea una copia de ella', function (op, ctx) { const s = ctx.seat; const l = permsOf(s).filter(c => c.token); let k = 0; for (const c of l) k += fxCopyOf(s, c, { noMult: false }).length; log(`${pn(s)} crea ${k} copia${k === 1 ? '' : 's'} de sus fichas.`, 'good'); });
+// Rite of Replication
+EOE_TGT.l41Replicate = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => isCreature(c) && !l21Hex(c, ctx.seat) && !/\blegendary\b/i.test(D(c).type_line || '')), c => value(c) + (c.ctl === ctx.seat ? 1 : 0)) || null };
+l31Op('l41Replicate', op => 'Crea una ficha que es copia de una criatura objetivo (cinco si tiene estímulo)', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; const src = l28Src(ctx); const n = src && src.kicked ? 5 : 1; const made = fxCopyOf(ctx.seat, t, { n }); log(`${pn(ctx.seat)} crea ${made.length} copia${made.length === 1 ? '' : 's'} de ${cn(t)}.`, 'good'); });
+// Hellkite Tyrant
+l31Op('l41TakeArts', 'Gana el control de todos los artefactos de ese jugador', function (op, ctx) { const o = ctx.that; if (o == null || !G.p[o]) return; const l = permsOf(o).filter(c => isType(c, 'artifact')); for (const c of l) XOPS.stealT({ forever: true }, ctx, c); if (l.length) log(`${pn(ctx.seat)} gana el control de ${l.length} artefacto${l.length === 1 ? '' : 's'} de ${pn(o)}.`, 'good'); });
+// Approach of the Second Sun
+l31Op('l41Approach', 'Si lo lanzaste de tu mano y ya lanzaste otro esta partida, ganas; si no, va séptima desde arriba y ganas 7 vidas', function (op, ctx) {
+  const s = ctx.seat, c = l28Src(ctx); const p = G.p[s];
+  const fromHand = !(c && (c.castFromGy || c.castFromExile || c.l41NotHand));
+  if (fromHand && (p.l41Approach || 0) >= 1) { l41Win(s, 'Approach of the Second Sun'); return; }
+  if (fromHand) p.l41Approach = (p.l41Approach || 0) + 1;
+  if (c) { c.l41Approach7 = true; }
+  gainLife(s, 7); log(`${pn(s)} gana 7 vidas; Approach of the Second Sun irá séptima desde arriba de su biblioteca.`, 'good');
+});
+// the spell goes into the library seventh from the top instead of the graveyard (Approach), or into exile (Eldritch Evolution)
+{ const _mv41 = moveCard; moveCard = function (c, to, opts) {
+  if (G && c && to === 'gy' && c.zone === 'stack') {
+    if (c.l41Approach7) { c.l41Approach7 = false; const r = _mv41.call(this, c, 'lib', { pos: 'top' }); const L = G.p[c.owner].lib; const i = L.indexOf(c.id); if (i >= 0) { L.splice(i, 1); L.splice(Math.min(6, L.length), 0, c.id); } return r; }
+    if (c.l41ExileSelf) { c.l41ExileSelf = false; return _mv41.call(this, c, 'exile', opts); }
+    if (G.l41CtrEx && G.l41CtrEx.id === c.id) { G.l41CtrEx = null; log(`${cn(c)} se exilia en vez de ir al cementerio.`); return _mv41.call(this, c, 'exile', opts); }
+  }
+  return _mv41.apply(this, arguments);
+}; }
+// Ghostly Flicker, Essence Flux, Eerie Interlude
+l31Op('l41Flick', op => op.n === 99 ? 'Exilia cualquier número de criaturas tuyas; vuelven al final del turno' : `Exilia ${op.n === 2 ? 'dos permanentes' : 'una criatura'} tuyos y devuélvelos al campo`,
+  function (op, ctx) { return l41FlickRun(op, ctx, null); }, async function (op, pr) { return l41FlickRun(op, pr.ctx, pr); });
+async function l41FlickRun(op, ctx, pr) {
+  const s = ctx.seat; const ok = c => c.zone === 'bf' && c.ctl === s && (op.types ? op.types.some(ty => isType(c, ty)) : isCreature(c));
+  const cand = () => permsOf(s).filter(ok);
+  const got = [];
+  if (!pr) { const l = cand().filter(c => !c.token).sort((a, b) => ((AB(b).etb || []).length - (AB(a).etb || []).length) || (value(b) - value(a))); got.push(...(op.n === 99 ? l.filter(c => (AB(c).etb || []).length || c.dmg > 0) : l.slice(0, op.n))); }
+  else for (let i = 0; i < op.n; i++) { const l = cand().filter(c => !got.includes(c)); if (!l.length) break; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige ${op.n === 99 ? 'una criatura (cierra para terminar)' : 'un permanente (' + (i + 1) + ' de ' + op.n + ')'}`)); if (!c) break; got.push(c); }
+  for (const c of got) {
+    moveCard(c, 'exile');
+    if (op.later) { c.returnEndT = l41T(); c.returnCtr = 0; continue; }
+    const r = op.owner ? c.owner : s; moveCard(c, 'bf', { ctl: r });
+    if (op.spirit && c.zone === 'bf' && isType(c, 'spirit')) addCounters(c, 1, 'p1', true);
+  }
+  if (got.length) log(`${pn(s)} exilia ${got.map(cn).join(', ')}${op.later ? '; volverán al final del turno' : ' y vuelven al campo'}.`);
+}
+// Raise the Palisade
+l31Op('l41Palisade', 'Elige un tipo de criatura; devuelve a la mano todas las criaturas que no son de ese tipo', function (op, ctx) { const s = ctx.seat; const ty = commonType(s); l41PalisadeDo(s, ty); }, async function (op, pr) { const s = pr.ctx.seat; const types = [...new Set(permsAll().filter(isCreature).flatMap(c => creTypes(D(c))))].sort(); if (!types.length) return; const i = __R(ME, G, await askChoice(`${pr.title}: elige un tipo de criatura (esas se quedan)`, types)); l41PalisadeDo(s, types[i == null || i < 0 ? 0 : i]); });
+function l41PalisadeDo(s, ty) { const l = permsAll().filter(c => isCreature(c) && !(ty && (isType(c, ty) || abOf(D(c)).kw.has('changeling')))); for (const c of l) moveCard(c, 'hand'); log(`${pn(s)} elige ${esc(ty || '—')}: ${l.length} criatura${l.length === 1 ? '' : 's'} vuelven a la mano de su propietario.`); }
+// Descent into Avernus
+l31Op('l41Descent', 'Dos contadores de descenso; cada jugador crea X Tesoros y recibe X de daño (X = contadores)', function (op, ctx) { const c = l28Src(ctx); if (!c || c.zone !== 'bf') return; addCounters(c, 2, 'descent', true); const X = c.cnt.descent || 0; for (const s of aliveSeats()) applyOp({ k: 'treasure', n: X }, { seat: s, src: c }, null); for (const s of aliveSeats()) damagePlayer(s, X, c); log(`Descent into Avernus: cada jugador crea ${X} Tesoros y recibe ${X} de daño.`, 'bad'); sba(); });
+// Buried Alive etc. are l41Tutor; Imperial Recruiter is l41Tutor with power
+
+/* ---------- whole sentences ---------- */
+Object.assign(L31_TWO, {
+  'search your library for a creature card, reveal it, then shuffle and put the card on top': [{ k: 'l41Tutor', f: 'creature', to: 'top' }],
+  'search your library for a creature card with power 2 or less, reveal it, put it into your hand, then shuffle': [{ k: 'l41Tutor', f: 'creature', to: 'hand', pow: 2 }],
+  'search your library for up to three creature cards, put them into your graveyard, then shuffle': [{ k: 'l41Tutor', f: 'creature', to: 'gy', cnt: 3 }],
+  'search your library for a creature card with mana value x or less, put it onto the battlefield, then shuffle': [{ k: 'l41Tutor', f: 'creature', to: 'bf', mvX: true }],
+  'search your library and/or graveyard for a creature card with mana value x or less and put it onto the battlefield. if you search your library this way, shuffle. if x is 10 or more, creatures you control get +x/+x and gain haste until end of turn': [{ k: 'l41Tutor', f: 'creature', to: 'bf', mvX: true, gyToo: true, x10: true }],
+  'search your library for a creature card with mana value x or less, where x is 2 plus the sacrificed creature\'s mana value. put that card onto the battlefield, then shuffle. exile ~': [{ k: 'l41Evolve' }],
+  'add {b}{b}{b}{b}{b} instead if there are seven or more cards in your graveyard': [{ k: 'l41Thresh', n: 2, col: 'B' }],
+  'add {r}{r}, then add {r} for each card named ~ in each graveyard': [{ k: 'l41RiteFlame' }],
+  'add {r} for each card in target opponent\'s hand': [{ k: 'l41Jeska' }],
+  'draw cards equal to the greatest power among non-human creatures you control': [{ k: 'l41DrawPowNH' }],
+  'double the power and toughness of each creature you control until end of turn': [{ k: 'l41Double' }],
+  'if you control no snakes, create a 1/1 black snake creature token with deathtouch': () => [{ k: 'l41If', cond: 'noType', type: 'snake', ops: parseEffects('create a 1/1 black snake creature token with deathtouch') }],
+  'if you control seven or more lands with different names, create a 2/2 black zombie creature token': () => [{ k: 'l41If', cond: 'names7', ops: parseEffects('create a 2/2 black zombie creature token') }],
+  'counter target blue spell': [{ k: 'counter', f: 'blue', unless: 0, l27: 'l41', l41Col: 'U' }],
+  'counter target spell if it\'s blue': [{ k: 'counter', f: 'blue', unless: 0, l27: 'l41', l41Col: 'U' }],
+  'destroy target permanent if it\'s blue': [{ k: 'destroy', f: 'blue permanent' }],
+  'each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield': [{ k: 'l41LivingDeath' }],
+  'target creature you control deals damage equal to its power to each other creature and each opponent': [{ k: 'l41Ignition' }],
+  'for each opponent, create a 1/1 white human creature token that\'s tapped and attacking that player or a planeswalker they control': [{ k: 'l41Adeline' }],
+  'roll a d20. you create a number of treasure tokens equal to the result': [{ k: 'l41D20Treasure' }],
+  'create that many treasure tokens': [{ k: 'l41TreasAmt' }],
+  'it deals that much damage to target opponent': [{ k: 'l41Taunt' }],
+  'you may draw two cards. if you do, discard a card': [{ k: 'l41Loot2' }],
+  'draw a card if its power is 3 or greater. otherwise, put two +1/+1 counters on it': [{ k: 'l41Tribute' }],
+  'draw a card, then you may put a land card from your hand onto the battlefield. if you put a cave onto the battlefield this way, you gain 4 life': [{ k: 'l41Spelunk' }],
+  'that player discards a card and you untap all lands you control': [{ k: 'l41FeastFamine' }],
+  'goad all creatures you don\'t control': [{ k: 'l41GoadAll' }],
+  'for each token you control, create a token that\'s a copy of that permanent': [{ k: 'l41Harvest' }],
+  'create a token that\'s a copy of target creature. if this spell was kicked, create five of those tokens instead': [{ k: 'l41Replicate' }],
+  'gain control of all artifacts that player controls': [{ k: 'l41TakeArts' }],
+  'if this spell was cast from your hand and you\'ve cast another spell named ~ this game, you win the game. otherwise, put ~ into its owner\'s library seventh from the top and you gain 7 life': [{ k: 'l41Approach' }],
+  'exile two target artifacts, creatures, and/or lands you control, then return those cards to the battlefield under your control': [{ k: 'l41Flick', n: 2, types: ['artifact', 'creature', 'land'] }],
+  'exile target creature you control, then return that card to the battlefield under its owner\'s control. if it\'s a spirit, put a +1/+1 counter on it': [{ k: 'l41Flick', n: 1, owner: true, spirit: true }],
+  'exile any number of target creatures you control. return those cards to the battlefield under their owner\'s control at the beginning of the next end step': [{ k: 'l41Flick', n: 99, later: true }],
+  'choose a creature type. return all creatures that aren\'t of the chosen type to their owners\' hands': [{ k: 'l41Palisade' }],
+  'put two descent counters on ~. then each player creates x treasure tokens and ~ deals x damage to each player, where x is the number of descent counters on ~': [{ k: 'l41Descent' }],
+  'until end of turn, whenever a player taps an island for mana, that player adds an additional {u}': [{ k: 'l41Tide' }]
+});
+
+/* ---------- Tanda 41, part 2: lands and artifacts with abilities, pacts, alternative costs, cost reductions ---------- */
+// the turn a permanent entered (Oran-Rief)
+{ const _mv41e = moveCard; moveCard = function (c, to, opts) { const was = c && c.zone; const r = _mv41e.apply(this, arguments); try { if (G && c && to === 'bf' && was !== 'bf' && c.zone === 'bf') c.l41EnterT = l41T(); } catch (e) { console.error(e); } return r; }; }
+// Maze of Ith
+EOE_TGT.l41Maze = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && c.atk != null && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => isCreature(c) && c.atk != null && c.ctl !== ctx.seat && !l21Hex(c, ctx.seat)), c => P(c) + (c.atk === ctx.seat ? 5 : 0)) || null };
+l31Op('l41Maze', 'Endereza una criatura atacante; se previene todo el daño de combate que haga y que reciba este turno', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; untapPerm(t); l29Shield(ctx, { all1: { cb: 'combat ', id: t.id, to: true, by: true } }); log(`${cn(t)} se endereza; se previene el daño de combate que haga o reciba este turno.`); });
+// Oran-Rief
+l31Op('l41OranRief', 'Un contador +1/+1 en cada criatura verde que entró este turno', function (op, ctx) { const l = permsAll().filter(c => isCreature(c) && (D(c).colors || []).includes('G') && c.l41EnterT === l41T()); for (const c of l) addCounters(c, 1, 'p1', true); log(`${l.length} criatura${l.length === 1 ? '' : 's'} verde${l.length === 1 ? '' : 's'} recibe${l.length === 1 ? '' : 'n'} un contador +1/+1.`); });
+// Nesting Grounds: move a counter
+l31Op('l41MoveCtr', 'Mueve un contador de un permanente tuyo a otro permanente', function (op, ctx) {
+  const s = ctx.seat; const from = bestBy(permsOf(s).filter(c => Object.entries(c.cnt || {}).some(([k, v]) => v > 0 && k !== 'loy' && k !== 'm1')), c => (c.cnt.p1 || 0)); if (!from) return;
+  const kind = Object.keys(from.cnt).find(k => from.cnt[k] > 0 && k !== 'loy' && k !== 'm1'); const to = bestBy(permsOf(s).filter(c => c !== from && isCreature(c)), c => value(c)); if (!to) return;
+  from.cnt[kind]--; addCounters(to, 1, kind, true); log(`${pn(s)} mueve un contador de ${cn(from)} a ${cn(to)}.`); recomputeMods();
+}, async function (op, pr) {
+  const s = pr.ctx.seat; const froms = permsOf(s).filter(c => Object.values(c.cnt || {}).some(v => v > 0)); const from = __R(ME, G, await pickFromList(froms, `${pr.title}: permanente tuyo del que quitas el contador`)); if (!from) return;
+  const kinds = Object.keys(from.cnt).filter(k => from.cnt[k] > 0); const ki = kinds.length === 1 ? 0 : __R(ME, G, await askChoice(`${pr.title}: ¿qué contador?`, kinds.map(ctrName))); const kind = kinds[ki == null || ki < 0 ? 0 : ki];
+  const to = __R(ME, G, await pickFromList(permsAll().filter(c => c !== from && !l21Hex(c, s)), `${pr.title}: permanente que recibe el contador`)); if (!to) return;
+  from.cnt[kind]--; addCounters(to, 1, kind, true); log(`${pn(s)} mueve un contador de ${cn(from)} a ${cn(to)}.`); recomputeMods();
+});
+// Altar of Dementia: the power of the creature sacrificed as cost
+{ const _sacP41 = sacrifice; sacrifice = function (c) { try { if (G && c && c.zone === 'bf' && isCreature(c)) G.l41SacPow = { p: Math.max(0, P(c)), t: l41T() }; } catch (e) { console.error(e); } return _sacP41.apply(this, arguments); }; }
+EOE_TGT.l41MillSacP = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => -G.p[o].lib.length); return o == null ? null : { pl: o }; } };
+l31Op('l41MillSacP', 'Un jugador objetivo muele tantas cartas como la fuerza de la criatura sacrificada', function (op, ctx, t) { const z = G.l41SacPow; const n = z && z.t === l41T() ? z.p : 0; if (t && t.pl != null && n > 0) { const ml = millCards(t.pl, n); log(`${pn(t.pl)} muele ${ml.length} carta${ml.length === 1 ? '' : 's'}.`); } });
+// Liquimetal Torque: an artifact until end of turn
+EOE_TGT.l41Artifact = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && !isLand(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => !isLand(c) && c.ctl !== ctx.seat && !isType(c, 'artifact') && !l21Hex(c, ctx.seat)), c => value(c)) || null };
+l31Op('l41Artifact', 'Un permanente no tierra se convierte en artefacto hasta el final del turno', function (op, ctx, t) { if (!t || t.zone !== 'bf' || isType(t, 'artifact')) return; t.addTypes = [...(t.addTypes || []), 'Artifact']; (t.l31Ty ||= []).push(['Artifact', l41T()]); log(`${cn(t)} es un artefacto hasta el final del turno.`); recomputeMods(); });
+// Emergence Zone, Borne Upon a Wind: flash for a turn
+l31Op('l41FlashTurn', 'Este turno puedes lanzar hechizos como si tuvieran destello', function (op, ctx) { G.p[ctx.seat].l41FlashT = l41T(); log(`${pn(ctx.seat)} puede lanzar hechizos como si tuvieran destello este turno.`, 'good'); });
+{ const _ff41 = fxFlash; fxFlash = function (x) { try { if (G && x && x.owner != null && G.p[x.owner] && G.p[x.owner].l41FlashT === l41T() && !isLand(x)) return true; } catch (e) { console.error(e); } return _ff41.apply(this, arguments); }; }
+// Nykthos: mana equal to devotion
+l31Op('l41Nykthos', 'Elige un color: añade tanto maná de ese color como tu devoción a él', function (op, ctx) { const s = ctx.seat; const col = bestBy(['W', 'U', 'B', 'R', 'G'], k => devotion(s, [k])); l41AddMana(s, col, devotion(s, [col]), 'devoción'); },
+  async function (op, pr) { const s = pr.ctx.seat; const cs = ['W', 'U', 'B', 'R', 'G']; const i = __R(ME, G, await askChoice(`${pr.title}: elige un color`, cs.map(k => `${({ W: 'Blanco', U: 'Azul', B: 'Negro', R: 'Rojo', G: 'Verde' })[k]} (devoción ${devotion(s, [k])})`))); const col = cs[i == null || i < 0 ? 0 : i]; l41AddMana(s, col, devotion(s, [col]), 'devoción'); });
+// Wishclaw Talisman
+l31Op('l41Wishclaw', 'Busca una carta y ponla en tu mano; un oponente gana el control de este artefacto', function (op, ctx) { applyOp({ k: 'tutor' }, ctx, null); l41GiveAway(ctx, weakestOpp(ctx.seat)); },
+  async function (op, pr) { __R(ME, G, await l31Sub([{ k: 'tutor' }], pr)); const os = oppsOf(pr.ctx.seat).filter(alive); const i = os.length === 1 ? 0 : __R(ME, G, await askChoice(`${pr.title}: ¿qué oponente gana el control?`, os.map(o => G.p[o].name))); l41GiveAway(pr.ctx, os[i == null || i < 0 ? 0 : i]); });
+function l41GiveAway(ctx, o) { const c = l28Src(ctx); if (!c || c.zone !== 'bf' || o == null || !alive(o)) return; c.ctl = o; c.tapped = c.tapped; log(`${pn(o)} gana el control de ${cn(c)}.`); recomputeMods(); render(); }
+// pacts: «at the beginning of your next upkeep, pay {3}{u}{u}. if you don't, you lose the game»
+l31Op('l41Pact', op => `En tu próximo mantenimiento pagas ${op.text} o pierdes la partida`, function (op, ctx) { (G.p[ctx.seat].l41Pacts ||= []).push({ c: { generic: op.generic, pips: op.pips }, text: op.text, t: l41T(), name: (l28Src(ctx) && D(l28Src(ctx)).name) || 'Pacto' }); });
+{ const _xu41 = xUpkeep; xUpkeep = function (s) {
+  l41Ok(() => {
+    const p = G.p[s]; const due = (p.l41Pacts || []).filter(z => z.t < l41T()); if (!due.length) return; p.l41Pacts = p.l41Pacts.filter(z => z.t >= l41T());
+    for (const z of due) {
+      if (!alive(s) || G.over) break;
+      const sol = solve(s, z.c);
+      if (sol) { pay(s, sol); log(`${pn(s)} paga ${esc(z.text)} por ${esc(z.name)}.`); }
+      else { log(`${pn(s)} no puede pagar ${esc(z.text)} por ${esc(z.name)} y pierde la partida.`, 'bad'); toastTo(s, `No puedes pagar ${esc(z.text)} (${esc(z.name)}): pierdes la partida.`, true); eliminate(s, esc(z.name)); sba(); }
+    }
+  });
+  return _xu41.apply(this, arguments);
+}; }
+// Dig Through Time: look at the top N, put K into your hand
+l31Op('l41Dig', op => `Mira las ${op.n} cartas de arriba: ${op.m} a tu mano y el resto al fondo`, function (op, ctx) { return l41DigRun(op, ctx, null); }, async function (op, pr) { return l41DigRun(op, pr.ctx, pr); });
+async function l41DigRun(op, ctx, pr) {
+  const s = ctx.seat; const top = l41Lib(s).slice(0, op.n); const got = [];
+  for (let i = 0; i < op.m && top.length > got.length; i++) { const l = top.filter(c => !got.includes(c)); const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige una carta para tu mano (${i + 1} de ${op.m})`)) : bestBy(l, x => value(x) + (isLand(x) && G.p[s].hand.filter(id => isLand(G.cards[id])).length < 2 ? 3 : 0)); if (!c) break; got.push(c); }
+  for (const c of got) moveCard(c, 'hand');
+  for (const c of top) if (!got.includes(c) && c.zone === 'lib') moveCard(c, 'lib', { pos: 'bottom' });
+  log(`${pn(s)} mira ${top.length} cartas, pone ${got.length} en su mano y el resto al fondo.`);
+}
+// Kindred Discovery: chosen type enters or attacks
+// (the lines are read in l41Line2)
+// Selvala: «its controller may draw a card if its power is greater than each other creature's power»
+l31Op('l41Selvala', 'Su controlador puede robar una carta si su fuerza es mayor que la de cada otra criatura', function (op, ctx) {
+  const c = ctx.entered; if (!c || c.zone !== 'bf' || !isCreature(c)) return; const pw = P(c);
+  if (!permsAll().filter(x => isCreature(x) && x.id !== c.id).every(x => P(x) < pw)) return;
+  const o = c.ctl; if (isBotSeat(o)) { drawCards(o, 1); log(`${pn(o)} roba una carta (Selvala).`); }
+  else seatOps(o, [{ k: 'l41MayDraw', why: D(c).name }], { seat: o, src: l28Src(ctx) }, 'Selvala');
+});
+l31Op('l41MayDraw', 'Puedes robar una carta', function (op, ctx) { drawCards(ctx.seat, 1); }, async function (op, pr) { if (__R(ME, G, await askYesNo(`${pr.title}: ¿robar una carta?`, op.why ? `${op.why} tiene más fuerza que cada otra criatura.` : ''))) { drawCards(pr.ctx.seat, 1); log(`${pn(pr.ctx.seat)} roba una carta.`); } });
+l31Op('l41SelvalaMana', 'Añade X maná en cualquier combinación de colores (X = la mayor fuerza entre tus criaturas)', function (op, ctx) { const s = ctx.seat; const n = Math.max(0, ...permsOf(s).filter(isCreature).map(P)); const p = G.p[s]; p.pool = p.pool || []; for (let i = 0; i < n; i++) p.pool.push({ src: -1, cols: [...COLORS], cre: false }); log(`${pn(s)} añade ${n} de maná de cualquier color.`); });
+// Forgotten Ancient
+l31Op('l41MoveP1', 'Puedes mover contadores +1/+1 de esta criatura a otras', function (op, ctx) { /* the bot keeps them */ }, async function (op, pr) {
+  const s = pr.ctx.seat, c = l28Src(pr.ctx); if (!c || c.zone !== 'bf') return;
+  for (let g = 0; g < 20 && (c.cnt.p1 || 0) > 0; g++) {
+    const to = __R(ME, G, await pickFromList(permsAll().filter(x => x !== c && isCreature(x)), `${pr.title}: criatura que recibe contadores +1/+1 (cierra para terminar; quedan ${c.cnt.p1})`)); if (!to) break;
+    const n = __R(ME, G, await askNumber(`${pr.title}: ¿cuántos contadores a ${D(to).name}?`, c.cnt.p1, 1)); if (!n) continue;
+    const k = Math.min(n | 0, c.cnt.p1); c.cnt.p1 -= k; addCounters(to, k, 'p1', true); log(`${pn(s)} mueve ${k} contador${k === 1 ? '' : 'es'} +1/+1 de ${cn(c)} a ${cn(to)}.`); recomputeMods();
+  }
+});
+// Mystic Sanctuary, Witch's Cottage: only when it entered untapped
+l31Op('l41IfUntapped', op => `Si entró enderezada: ${op.ops.map(opText).join(', ')}`, function (op, ctx) { const c = l28Src(ctx); if (c && c.zone === 'bf' && !c.tapped) runOpsAI(op.ops, ctx); }, async function (op, pr) { const c = l28Src(pr.ctx); if (c && c.zone === 'bf' && !c.tapped) __R(ME, G, await l31Sub(op.ops, pr)); });
+// Terror of the Peaks
+l31Op('l41DmgEntP', 'Hace daño igual a la fuerza de la criatura que entró a cualquier objetivo', function (op, ctx, t) {
+  const c = ctx.entered, src = l28Src(ctx); const n = c ? Math.max(0, c.zone === 'bf' ? P(c) : basePT(D(c).power)) : 0; if (!t || !n) return;
+  if (t.pl != null) { damagePlayer(t.pl, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a ${pn(t.pl)}.`, 'bad'); }
+  else if (t.zone === 'bf') { dealDamage(t, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a ${cn(t)}.`, 'bad'); }
+  sba();
+});
+EOE_TGT.l41DmgEntP = { valid: (op, ctx, x) => !!x && (x.pl != null ? alive(x.pl) : !!(x.card && x.card.zone === 'bf' && (isCreature(x.card) || isPW(x.card)) && !l21Hex(x.card, ctx.seat))), target: (op, ctx) => { const c = ctx.entered; const n = c ? P(c) : 0; const kill = bestBy(permsAll().filter(x => x.ctl !== ctx.seat && isCreature(x) && !l21Hex(x, ctx.seat) && T(x) - (x.dmg || 0) <= n), x => value(x)); if (kill && value(kill) >= 4) return kill; const o = weakestOpp(ctx.seat); return o == null ? kill : { pl: o }; } };
+// Mangara, Trouble in Pairs: «whenever an opponent attacks with creatures, if two or more of those creatures are attacking you»
+{ const _dco41 = doCombat; doCombat = async function (s, attacks) {
+  try {
+    const by = {}; for (const a of attacks || []) if (a && G.cards[a.id]) by[a.to] = (by[a.to] || 0) + 1;
+    for (const o of aliveSeats()) { if (o === s || (by[o] || 0) < 2) continue; for (const x of permsOf(o).filter(x => AB(x).l41Mangara)) trigger(x, [{ k: 'draw', n: 1 }]); }
+  } catch (e) { console.error(e); }
+  return _dco41.apply(this, arguments);
+}; }
+// Kutzil: one or more pumped creatures deal combat damage to a player (once per combat)
+{ const _ch41 = ewCombatHit; ewCombatHit = function (x) {
+  try {
+    if (G && x && x.src && x.pl != null && isCreature(x.src) && P(x.src) > basePT(D(x.src).power)) for (const k of permsOf(x.src.ctl).filter(y => AB(y).l41Kutzil)) { const key = 'kutzil:' + (G.combatId || 0) + ':' + l41T(); k.x26u ||= {}; if (k.x26u[key]) continue; k.x26u[key] = true; trigger(k, [{ k: 'draw', n: 1 }]); }
+  } catch (e) { console.error(e); }
+  return _ch41.apply(this, arguments);
+}; }
+// cost reductions: Urza's Incubator (everybody's creature spells of the chosen type), Goblin Anarchomancer (your red or green spells)
+{ const _fc41 = fullCost; fullCost = function (c, s) {
+  const cost = _fc41.apply(this, arguments);
+  try {
+    if (G && c && cost && !isLand(c)) {
+      let k = 0; const isCre = /\bcreature\b/i.test(D(c).type_line || '');
+      if (isCre) for (const x of permsAll()) { const n = AB(x).l41Incub; if (n && x.chosenType && (creTypes(D(c)).includes(x.chosenType) || abOf(D(c)).kw.has('changeling'))) k += n; }
+      for (const x of permsOf(s)) { const z = AB(x).l41ColLess; if (z && (D(c).colors || []).some(q => z.cols.includes(q))) k += z.n; }
+      if (k && cost.generic > 0) return Object.assign({}, cost, { generic: Math.max(0, cost.generic - k) });
+    }
+  } catch (e) { console.error(e); }
+  return cost;
+}; }
+
+/* ---------- alternative costs: Force of Negation (and the other Forces), Snuff Out, Mindbreak Trap ---------- */
+const l41AltOk = (s, c) => {
+  const z = abOf(D(c)).l41Alt; if (!z) return false;
+  if (z.notMine && G.active === s) return false;
+  if (z.kind === 'exile') return l41Hand(s).some(x => x !== c && (D(x).colors || []).includes(z.col));
+  if (z.kind === 'life') return G.p[s].life > z.n && (!z.need || permsOf(s).some(x => isType(x, z.need)));
+  if (z.kind === 'free3') return oppsOf(s).some(o => (G.p[o].castThisTurn || 0) >= 3);
+  return false;
+};
+const l41AltText = z => z.kind === 'exile' ? `exiliar una carta ${({ W: 'blanca', U: 'azul', B: 'negra', R: 'roja', G: 'verde' })[z.col]} de tu mano` : z.kind === 'life' ? `pagar ${z.n} vidas` : 'pagar {0}';
+async function l41AltPay(s, c, human) {
+  const z = abOf(D(c)).l41Alt;
+  if (z.kind === 'exile') { const l = l41Hand(s).filter(x => x !== c && (D(x).colors || []).includes(z.col)); const b = human ? (l.length === 1 ? l[0] : __R(ME, G, await pickFromList(l, `${D(c).name}: elige la carta que exilias`))) : bestBy(l, y => -value(y) - (D(y).cmc || 0)); if (!b) return false; moveCard(b, 'exile'); log(`${pn(s)} exilia ${cn(b)} para lanzar ${cn(c)} sin pagar su coste.`); return true; }
+  if (z.kind === 'life') { loseLife(s, z.n); log(`${pn(s)} paga ${z.n} vidas para lanzar ${cn(c)} sin pagar su coste.`); return true; }
+  log(`${pn(s)} lanza ${cn(c)} sin pagar su coste (un oponente lanzó tres o más hechizos este turno).`); return true;
+}
+// the bots use them in the counter window (the same place where Force of Will is used)
+{ const _fo41 = fowOk; fowOk = function (o, x) { if (x && abOf(D(x)).l41Alt) return l41AltOk(o, x); return _fo41.apply(this, arguments); }; }
+{ const _fp41 = fowPay; fowPay = function (o, x, b) { if (x && abOf(D(x)).l41Alt) { const z = abOf(D(x)).l41Alt; if (z.kind === 'exile' && b) { moveCard(b, 'exile'); log(`${pn(o)} exilia ${cn(b)} para lanzar ${cn(x)} sin pagar su coste.`); return true; } l41AltPay(o, x, false); return true; } return _fp41.apply(this, arguments); }; }
+// the human answering a spell
+{ const _up41 = userPayCardOrAlt; userPayCardOrAlt = async function (o, x) {
+  if (x && abOf(D(x)).l41Alt && l41AltOk(o, x)) {
+    const z = abOf(D(x)).l41Alt; const can = !!solve(o, fullCost(x, o), null, !SET.autoTap);
+    if (!can || __R(ME, G, await askYesNo(`${D(x).name}: ¿${l41AltText(z)} en vez de pagar su coste?`, 'Si dices que no, pagas su coste de maná.'))) return l41AltPay(o, x, true);
+  }
+  return _up41.apply(this, arguments);
+}; }
+// the human casting it from the hand: the alternative cost puts the exact mana of the spell in the pool, and the spell is cast as usual
+{ const _upl41 = userPlay; userPlay = async function (c) {
+  try {
+    if (G && c && c.zone === 'hand' && abOf(D(c)).l41Alt && l41AltOk(ME, c)) {
+      const z = abOf(D(c)).l41Alt;
+      if (__R(ME, G, await askYesNo(`${D(c).name}: ¿${l41AltText(z)} en vez de pagar su coste de maná?`, 'Si dices que no, se lanza pagando su coste normal.'))) { const k = fullCost(c, ME); if (__R(ME, G, await l41AltPay(ME, c, true))) { const p = G.p[ME]; p.pool = p.pool || []; for (const pip of k.pips || []) p.pool.push({ src: -1, cols: Array.isArray(pip) ? pip.slice() : [pip], cre: false, l41Alt: true }); for (let i = 0; i < (k.generic || 0); i++) p.pool.push({ src: -1, cols: [...COLORS, 'C'], cre: false, l41Alt: true }); } }
+    }
+  } catch (e) { console.error(e); }
+  return __R(ME, G, await _upl41.apply(this, arguments));
+}; }
+// the bots cast Snuff Out paying life when they have plenty
+{ const _fc41b = fullCost; fullCost = function (c, s) {
+  try { if (G && c && s != null && G.p[s] && isBotSeat(s) && c.zone === 'hand') { const z = abOf(D(c)).l41Alt; if (z && z.kind === 'life' && G.p[s].life >= z.n + 10 && l41AltOk(s, c)) { c.l41BotAlt = true; return { generic: 0, pips: [], x: 0 }; } } } catch (e) { console.error(e); }
+  if (c) c.l41BotAlt = false;
+  return _fc41b.apply(this, arguments);
+}; }
+{ const _cs41 = castSpell; castSpell = function (s, c, opts) { try { if (G && c && c.l41BotAlt && isBotSeat(s) && !(opts && opts.free)) { c.l41BotAlt = false; l41AltPay(s, c, false); } } catch (e) { console.error(e); } return _cs41.apply(this, arguments); }; }
+// «if that spell is countered this way, exile it instead»: the countered spell is exiled
+l31Op('l41CtrExile', 'El hechizo contrarrestado se exilia', function (op, ctx) { const l = Object.values(G.cards).filter(x => x && x.zone === 'stack' && (!ctx.src || x.id !== ctx.src.id)); const c = bestBy(l.filter(x => ctx.lastTC == null || x.ctl === ctx.lastTC || x.owner === ctx.lastTC), x => (x.ctl === ctx.lastTC ? 1 : 0)) || l[l.length - 1]; G.l41CtrEx = c ? { t: l41T(), id: c.id } : null; });
+
+/* ---------- Simian / Elvish Spirit Guide, Chrome Mox, Mox Diamond ---------- */
+// the human chooses between casting the creature and exiling it for mana
+{ const _upg41 = userPlay; userPlay = async function (c) {
+  try {
+    const g = c && c.zone === 'hand' && abOf(D(c)).l41Guide;
+    if (g) { const i = __R(ME, G, await askChoice(`${D(c).name}`, ['Lanzarla como criatura', `Exiliarla de tu mano: añade {${g}}`])); if (i === 1) { moveCard(c, 'exile'); l41AddMana(ME, g, 1, D(c).name); render(); return; } if (i == null || i < 0) return; }
+  } catch (e) { console.error(e); }
+  return _upg41.apply(this, arguments);
+}; }
+// Chrome Mox: the colors of the exiled card
+l31Op('l41Imprint', 'Puedes exiliar una carta no artefacto y no tierra de tu mano', function (op, ctx) { const c = l28Src(ctx), s = ctx.seat; const l = l41Hand(s).filter(x => !isLand(x) && !isType(x, 'artifact') && (D(x).colors || []).length); const b = bestBy(l, x => -value(x) + (D(x).colors || []).length * 2); if (b && c) l41ImprintDo(c, b); },
+  async function (op, pr) { const c = l28Src(pr.ctx), s = pr.ctx.seat; const l = l41Hand(s).filter(x => !isLand(x) && !isType(x, 'artifact')); if (!l.length || !c) return; const b = __R(ME, G, await pickFromList(l, `${pr.title}: puedes exiliar una carta (cierra para no exiliar ninguna)`)); if (b) l41ImprintDo(c, b); });
+function l41ImprintDo(c, b) { moveCard(b, 'exile'); c.l41Imp = (D(b).colors || []).slice(); log(`${cn(c)} exilia ${cn(b)} (sus colores: ${c.l41Imp.join('') || 'ninguno'}).`); }
+{ const _mo41 = manaOf; manaOf = function (c) { const m = _mo41.apply(this, arguments); try { if (m && c && c.zone === 'bf' && AB(c).l41Chrome) { if (!(c.l41Imp && c.l41Imp.length)) return null; return Object.assign({}, m, { cols: c.l41Imp.slice() }); } } catch (e) { console.error(e); } return m; }; }
+// Mox Diamond: discard a land or it goes to the graveyard
+l31Op('l41MoxDiamond', 'Descarta una carta de tierra; si no, va al cementerio', function (op, ctx) { const c = l28Src(ctx), s = ctx.seat; const l = l41Hand(s).filter(isLand); const b = l.length >= 2 ? bestBy(l, x => -value(x)) : null; l41MoxDo(c, b); },
+  async function (op, pr) { const c = l28Src(pr.ctx), s = pr.ctx.seat; const l = l41Hand(s).filter(isLand); const b = l.length ? __R(ME, G, await pickFromList(l, `${pr.title}: descarta una tierra (si cierras, Mox Diamond va al cementerio)`)) : null; l41MoxDo(c, b); });
+function l41MoxDo(c, b) { if (!c || c.zone !== 'bf') return; if (b && b.zone === 'hand') { moveCard(b, 'gy'); log(`${pn(c.ctl)} descarta ${cn(b)}: ${cn(c)} se queda en el campo.`); } else { moveCard(c, 'gy'); log(`${cn(c)} va al cementerio (no se descartó ninguna tierra).`); } }
+
+/* ---------- lines of part 2 ---------- */
+function l41Line2(a, l) {
+  const t = l29T(l); let m;
+  if ((m = t.match(/^whenever a creature you control of the chosen type enters or attacks, (.+)$/))) { const ops = parseEffects(m[1]); if (!ops.length) return false; x26Trig(a, { ev: 'enter', who: 'you', types: ['creature'], chosenOnly: true, ops }); return x26Trig(a, { ev: 'attack', who: 'you', types: ['creature'], chosenOnly: true, ops }); }
+  if ((m = t.match(/^creature spells of the chosen type cost \{(\d+)\} less to cast$/))) return l31Flag(a, 'l41Incub', +m[1]);
+  if ((m = t.match(/^each spell you cast that's (white|blue|black|red|green) or (white|blue|black|red|green) costs \{(\d+)\} less to cast$/))) return l31Flag(a, 'l41ColLess', { cols: [l41Cols[m[1]], l41Cols[m[2]]], n: +m[3] });
+  if (/^whenever an opponent attacks with creatures, if two or more of those creatures are attacking you and\/or planeswalkers you control, draw a card$/.test(t)) return l31Flag(a, 'l41Mangara');
+  if (/^whenever an opponent casts their second spell each turn, draw a card$/.test(t)) return x26Trig(a, { ev: 'cast', who: 'opp', nthCast: 2, ops: [{ k: 'draw', n: 1 }] });
+  if (/^whenever one or more creatures you control each with power greater than its base power deals combat damage to a player, draw a card$/.test(t)) return l31Flag(a, 'l41Kutzil');
+  if (/^whenever another creature enters, its controller may draw a card if its power is greater than each other creature's power$/.test(t)) return x26Trig(a, { ev: 'enter', who: 'any', types: ['creature'], other: true, ops: [{ k: 'l41Selvala' }] });
+  if (/^\{g\}, \{t\}: add x mana in any combination of colors, where x is the greatest power among creatures you control$/.test(t)) { a.acts.push(x26PlainAct({ pips: parseCost('{G}').pips, tap: true, ops: [{ k: 'l41SelvalaMana' }], text: '{G}, {T}: añade X maná de cualquier color (X = la mayor fuerza entre tus criaturas)' })); return true; }
+  if ((m = t.match(/^exile ~ from your hand: add \{([wubrg])\}$/))) return l31Flag(a, 'l41Guide', m[1].toUpperCase());
+  if (/^imprint — when ~ enters, you may exile a nonartifact, nonland card from your hand$/.test(t)) { a.etb.push({ k: 'l41Imprint' }); return true; }
+  if (/^\{t\}: add one mana of any of the exiled card's colors$/.test(t)) { a.mana = { cols: ['ANY'], amt: 1, sac: false }; a.l41Chrome = true; return true; }
+  if (/^if ~ would enter, you may discard a land card instead\. if you do, put ~ onto the battlefield\. if you don't, put it into its owner's graveyard$/.test(t)) { a.etb.unshift({ k: 'l41MoxDiamond' }); return true; }
+  if ((m = t.match(/^if it's not your turn, you may exile an? (white|blue|black|red|green) card from your hand rather than pay this spell's mana cost$/))) return l31Flag(a, 'l41Alt', { kind: 'exile', col: l41Cols[m[1]], notMine: true });
+  if ((m = t.match(/^if you control an? (forest|island|swamp|mountain|plains), you may pay (\d+) life rather than pay this spell's mana cost$/))) return l31Flag(a, 'l41Alt', { kind: 'life', n: +m[2], need: m[1] });
+  if (/^if an opponent cast three or more spells this turn, you may pay \{0\} rather than pay this spell's mana cost$/.test(t)) return l31Flag(a, 'l41Alt', { kind: 'free3' });
+  if (/^\{1\}, \{t\}, remove a wish counter from ~: search your library for a card, put it into your hand, then shuffle\. an opponent gains control of ~\. activate only during your turn$/.test(t)) { a.acts.push(x26PlainAct({ generic: 1, tap: true, rmCtr: { kind: 'wish', n: 1 }, ops: [{ k: 'l41Wishclaw' }], cond: { ewMyTurn: true }, text: '{1}, {T}, quitar un contador de deseo: busca una carta y ponla en tu mano; un oponente gana el control de este artefacto (solo en tu turno)' })); return true; }
+  if ((m = t.match(/^spells your opponents cast that target ~ cost an additional (\d+) life to cast$/))) { a.wardLife = +m[1]; return true; }
+  return false;
+}
+{ const _el41b = eoeLine; eoeLine = function (a, l, PE) { try { if (l41Line2(a, l)) return true; } catch (e) { console.error('l41Line2', l, e); } return _el41b.apply(this, arguments); }; }
+
+Object.assign(L31_TWO, {
+  'untap target attacking creature. prevent all combat damage that would be dealt to and dealt by that creature this turn': [{ k: 'l41Maze' }],
+  'put a +1/+1 counter on each green creature that entered this turn': [{ k: 'l41OranRief' }],
+  'move a counter from target permanent you control onto a second target permanent': [{ k: 'l41MoveCtr' }],
+  'target player mills cards equal to the sacrificed creature\'s power': [{ k: 'l41MillSacP' }],
+  'target nonland permanent becomes an artifact in addition to its other types until end of turn': [{ k: 'l41Artifact' }],
+  'you may cast spells this turn as though they had flash': [{ k: 'l41FlashTurn' }],
+  'choose a color. add an amount of mana of that color equal to your devotion to that color': [{ k: 'l41Nykthos' }],
+  'search your library for a card, put it into your hand, then shuffle. an opponent gains control of ~. activate only during your turn': [{ k: 'l41Wishclaw' }],
+  'look at the top seven cards of your library. put two of them into your hand and the rest on the bottom of your library in any order': [{ k: 'l41Dig', n: 7, m: 2 }],
+  'you may move any number of +1/+1 counters from ~ onto other creatures': [{ k: 'l41MoveP1' }],
+  'untapped, you may put target instant or sorcery card from your graveyard on top of your library': () => [{ k: 'l41IfUntapped', ops: parseEffects('put target instant or sorcery card from your graveyard on top of your library') }],
+  'untapped, you may put target creature card from your graveyard on top of your library': () => [{ k: 'l41IfUntapped', ops: parseEffects('put target creature card from your graveyard on top of your library') }],
+  'you may exile a nonartifact, nonland card from your hand': [{ k: 'l41Imprint' }],
+  'exile any number of target spells': [{ k: 'counter', f: null, unless: 0 }, { k: 'l41CtrExile' }],
+  '~ deals damage equal to that creature\'s power to any target': [{ k: 'l41DmgEntP' }],
+  'counter target noncreature spell. if that spell is countered this way, exile it instead of putting it into its owner\'s graveyard': [{ k: 'counter', f: 'noncreature', unless: 0 }, { k: 'l41CtrExile' }]
+});
+// pacts: «… at the beginning of your next upkeep, pay {x}. if you don't, you lose the game»
+{ const _s41p = l31Sent2; l31Sent2 = function (t, first) {
+  const m = t.match(/^at the beginning of your next upkeep, pay ((?:\{[^}]+\})+)\. if you don't, you lose the game$/);
+  if (m) { const pc = parseCost(m[1]); return [{ k: 'l41Pact', generic: pc.generic, pips: pc.pips, text: m[1].toUpperCase() }]; }
+  return _s41p.apply(this, arguments);
+}; }
+
+/* ---------- Tanda 41, part 3: planeswalkers. Emblems, «until your next turn», −X abilities and the abilities of the most played ones ---------- */
+// emblems with a trigger: { ev: 'upkeep' | 'end' | 'draw' | 'oppUpkeep', ops, name }
+function l41EmbAdd(s, e) { (G.p[s].l41Emb ||= []).push(e); }
+function l41EmbRun(s, ev, extra) { for (const e of (G.p[s] && G.p[s].l41Emb) || []) if (e.ev === ev && alive(s) && !G.over) { log(`Emblema (${esc(e.name)}) de ${pn(s)}.`); l31Run(e.ops, Object.assign({ seat: s, src: null }, extra || {})); } }
+{ const _xu41e = xUpkeep; xUpkeep = function (s) {
+  l41Ok(() => { l41EmbRun(s, 'upkeep'); for (const o of aliveSeats()) if (o !== s) l41EmbRun(o, 'oppUpkeep', { that: s }); });
+  return _xu41e.apply(this, arguments);
+}; }
+{ const _xe41e = xEndStep; xEndStep = function (s) { const r = _xe41e.apply(this, arguments); l41Ok(() => l41EmbRun(s, 'end')); return r; }; }
+{ const _xd41e = xDrawStep; xDrawStep = function (s) { const r = _xd41e.apply(this, arguments); l41Ok(() => l41EmbRun(s, 'draw')); return r; }; }
+l31Op('l41Emblem', op => `Emblema: ${op.text}`, function (op, ctx) {
+  const who = op.opps ? oppsOf(ctx.seat).filter(alive) : [ctx.seat]; const name = (l28Src(ctx) && D(l28Src(ctx)).name) || 'Emblema';
+  for (const s of who) {
+    if (op.emb) (G.p[s].x26Emb ||= []).push(Object.assign({}, op.emb));
+    if (op.ev) l41EmbAdd(s, { ev: op.ev, ops: op.ops, name });
+    if (op.flag) G.p[s][op.flag] = true;
+    log(`${pn(s)} obtiene un emblema (${esc(name)}): ${esc(op.text)}.`, s === ctx.seat ? 'good' : 'bad');
+  }
+});
+const L41_EMB_PH = [
+  [/^at the beginning of your upkeep, this emblem deals (\d+) damage to you$/, m => ({ ev: 'upkeep', ops: [{ k: 'l41EmbDmg', n: +m[1] }], text: `al inicio de tu mantenimiento te hace ${m[1]} de daño` })],
+  [/^at the beginning of each opponent's upkeep, that player sacrifices a creature$/, () => ({ ev: 'oppUpkeep', ops: [{ k: 'l28PA', who: 'that', a: 'sac', np: 'creature', q: { n: 1 } }], text: 'al inicio del mantenimiento de cada oponente, ese jugador sacrifica una criatura' })],
+  [/^at the beginning of your draw step, draw two additional cards$/, () => ({ ev: 'draw', ops: [{ k: 'draw', n: 2 }], text: 'al inicio de tu paso de robar, robas dos cartas adicionales' })],
+  [/^at the beginning of your end step, search your library for a permanent card, put it onto the battlefield, then shuffle$/, () => ({ ev: 'end', ops: [{ k: 'l41Tutor', f: 'permanent', to: 'bf' }], text: 'al inicio de tu paso final, buscas un permanente y lo pones en el campo' })],
+  [/^at the beginning of your end step, you may search your library for a creature card, put it onto the battlefield, then shuffle$/, () => ({ ev: 'end', ops: [{ k: 'l41Tutor', f: 'creature', to: 'bf' }], text: 'al inicio de tu paso final, puedes buscar una criatura y ponerla en el campo' })]
+];
+l31Op('l41EmbDmg', op => `El emblema te hace ${op.n} de daño`, function (op, ctx) { damagePlayer(ctx.seat, op.n, null); log(`El emblema hace ${op.n} de daño a ${pn(ctx.seat)}.`, 'bad'); sba(); });
+function l41EmblemOps(t) {
+  let m = t.match(/^(you get|each opponent gets) an emblem with "(.+?)\.?"$/); if (!m) return null; const opps = m[1] !== 'you get'; const e = m[2].replace(/\.$/, '');
+  let q;
+  // anthems: «creatures you control get +2/+2 and have flying», «creatures you control have double strike, trample, hexproof, and haste», «ninjas you control get +1/+1»
+  if ((q = e.match(/^(creatures|[a-z]+s) you control (?:get \+(\d+)\/\+(\d+)(?: and have ([a-z ,]+))?|have ([a-z ,]+))$/))) {
+    const kwsTxt = q[4] || q[5] || ''; const kws = kwsTxt ? kwList(kwsTxt) : []; if (kwsTxt && !kws.length) return null;
+    const emb = { p: +(q[2] || 0), t: +(q[3] || 0), kws };
+    if (q[1] !== 'creatures') { const ty = q[1].replace(/s$/, ''); if (/^(artifact|enchantment|land|token)$/.test(ty)) return null; emb.chosen = ty[0].toUpperCase() + ty.slice(1); }
+    return [{ k: 'l41Emblem', opps, emb, text: e }];
+  }
+  if (/^you have no maximum hand size$/.test(e)) return [{ k: 'l41Emblem', opps, flag: 'noMaxHand', text: 'no tienes tamaño máximo de mano' }];
+  if (/^swamps you control have '\{t\}: add \{b\}\{b\}\{b\}\{b\}\.?'$/.test(e)) return [{ k: 'l41Emblem', opps, flag: 'l41Swamp4', text: 'tus Pantanos añaden {B}{B}{B}{B}' }];
+  if (/^whenever a creature you control deals combat damage to a player, that player loses the game$/.test(e)) return [{ k: 'l41Emblem', opps, flag: 'l41Vraska', text: 'cuando una criatura tuya hace daño de combate a un jugador, ese jugador pierde la partida' }];
+  for (const [re, f] of L41_EMB_PH) { const z = e.match(re); if (z) { const r = f(z); return [{ k: 'l41Emblem', opps, ev: r.ev, ops: r.ops, text: r.text }]; } }
+  return null;
+}
+// Liliana of the Dark Realms: swamps make {B}{B}{B}{B}
+{ const _bm41s = bonusMana; bonusMana = function (c, s) { const out = _bm41s.apply(this, arguments); try { if (G && G.p[s] && G.p[s].l41Swamp4 && isLand(c) && isType(c, 'swamp')) out.push(['B'], ['B'], ['B']); } catch (e) { console.error(e); } return out; }; }
+// Vraska, Golgari Queen
+{ const _ch41v = ewCombatHit; ewCombatHit = function (x) { const r = _ch41v.apply(this, arguments); try { if (G && x && x.src && x.pl != null && G.p[x.src.ctl] && G.p[x.src.ctl].l41Vraska && alive(x.pl) && isCreature(x.src)) { log(`Emblema de Vraska: ${pn(x.pl)} pierde la partida.`, 'bad'); eliminate(x.pl, 'emblema de Vraska'); sba(); } } catch (e) { console.error(e); } return r; }; }
+
+// «until your next turn, up to one target creature gains reach and vigilance»
+EOE_TGT.l41KwNext = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && !l21Hex(c, ctx.seat) && (!op.leg || /\blegendary\b/i.test(D(c).type_line || ''))); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => isCreature(c) && (!op.leg || /\blegendary\b/i.test(D(c).type_line || ''))), c => value(c)) || null };
+l31Op('l41KwNext', op => `Hasta tu próximo turno, una criatura${op.leg ? ' legendaria' : ''} gana ${op.kws.map(k => KW_ES[k] || k).join(', ')}`, function (op, ctx, t) {
+  if (!t || t.zone !== 'bf') return; t.tkwPerm = (t.tkwPerm || []).concat(op.kws); (G.l41KwNext ||= []).push({ id: t.id, kws: op.kws.slice(), s: ctx.seat });
+  log(`${cn(t)} gana ${op.kws.map(k => KW_ES[k] || k).join(', ')} hasta el próximo turno de ${pn(ctx.seat)}.`);
+});
+{ const _bt41n = beginTurn; beginTurn = function (s) {
+  l41Ok(() => {
+    const keep = []; for (const z of G.l41KwNext || []) { if (z.s !== s) { keep.push(z); continue; } const c = G.cards[z.id]; if (c && c.tkwPerm) for (const k of z.kws) { const i = c.tkwPerm.indexOf(k); if (i >= 0) c.tkwPerm.splice(i, 1); } } G.l41KwNext = keep;
+    if (G.p[s].l41SorcFlash) G.p[s].l41SorcFlash = false;
+  });
+  return _bt41n.apply(this, arguments);
+}; }
+// Teferi, Time Raveler +1: sorceries with flash until your next turn
+l31Op('l41SorcFlash', 'Hasta tu próximo turno puedes lanzar conjuros como si tuvieran destello', function (op, ctx) { G.p[ctx.seat].l41SorcFlash = true; log(`${pn(ctx.seat)} puede lanzar conjuros como si tuvieran destello hasta su próximo turno.`); });
+{ const _ff41s = fxFlash; fxFlash = function (x) { try { if (G && x && x.owner != null && G.p[x.owner] && G.p[x.owner].l41SorcFlash && /\bsorcery\b/i.test(D(x).type_line || '')) return true; } catch (e) { console.error(e); } return _ff41s.apply(this, arguments); }; }
+
+// −X: damage to each of up to N targets; damage that exiles; reanimate with mana value X
+l31Op('l41DmgN', op => `Hace ${op.n} de daño a cada uno de hasta ${op.k2} objetivos`, function (op, ctx) {
+  const s = ctx.seat, src = l28Src(ctx), n = op.n | 0; if (n <= 0) return; const out = [];
+  const kill = permsAll().filter(c => c.ctl !== s && (isCreature(c) || isPW(c)) && !l21Hex(c, s) && (isPW(c) ? (c.cnt.loy || 0) <= n : T(c) - (c.dmg || 0) <= n)).sort((a, b) => value(b) - value(a));
+  for (const c of kill.slice(0, op.k2)) out.push(c);
+  for (const o of oppsOf(s).filter(alive).sort((a, b) => G.p[a].life - G.p[b].life)) if (out.length < op.k2) out.push({ pl: o });
+  l41DmgDo(s, src, n, out);
+}, async function (op, pr) {
+  const s = pr.ctx.seat, src = l28Src(pr.ctx), n = op.n | 0; const out = [];
+  for (let i = 0; i < op.k2; i++) { const opts = [...oppsOf(s).filter(alive).map(o => ({ pl: o, label: G.p[o].name })), ...aliveSeats().filter(o => o === s).map(o => ({ pl: o, label: G.p[o].name + ' (tú)' }))]; const cards = permsAll().filter(c => (isCreature(c) || isPW(c)) && !l21Hex(c, s) && !out.includes(c)); const labels = ['Ningún objetivo más', ...opts.map(o => 'Jugador: ' + o.label), ...cards.map(c => D(c).name + ' (' + G.p[c.ctl].name + ')')]; const j = __R(ME, G, await askChoice(`${pr.title}: objetivo ${i + 1} de hasta ${op.k2} (${n} de daño)`, labels)); if (j == null || j <= 0) break; out.push(j <= opts.length ? { pl: opts[j - 1].pl } : cards[j - 1 - opts.length]); }
+  l41DmgDo(s, src, n, out);
+});
+function l41DmgDo(s, src, n, list) { for (const t of list) { if (t.pl != null) { damagePlayer(t.pl, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a ${pn(t.pl)}.`, 'bad'); } else if (t.zone === 'bf') { if (isPW(t)) { t.cnt.loy = Math.max(0, (t.cnt.loy || 0) - n); } else dealDamage(t, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a ${cn(t)}.`, 'bad'); } } sba(); }
+EOE_TGT.l41DmgEx = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && (isCreature(c) || isPW(c)) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && (isCreature(c) || isPW(c)) && !l21Hex(c, ctx.seat)), c => value(c) - (isCreature(c) && T(c) > op.n ? 20 : 0)) || null };
+l31Op('l41DmgEx', op => `Hace ${op.n} de daño a una criatura o planeswalker; si muere este turno, se exilia`, function (op, ctx, t) {
+  if (!t || t.zone !== 'bf') return; const src = l28Src(ctx), n = op.n | 0; t.l41ExDie = l41T();
+  if (isPW(t)) t.cnt.loy = Math.max(0, (t.cnt.loy || 0) - n); else dealDamage(t, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a ${cn(t)}.`, 'bad'); sba();
+});
+{ const _mv41x = moveCard; moveCard = function (c, to, opts) { if (G && c && c.zone === 'bf' && to === 'gy' && c.l41ExDie === l41T() && !c.token) { c.l41ExDie = null; log(`${cn(c)} se exilia en vez de ir al cementerio.`); return _mv41x.call(this, c, 'exile', opts); } return _mv41x.apply(this, arguments); }; }
+l31Op('l41ReanX', op => `Devuelve al campo una criatura no legendaria de valor de maná ${op.n} de tu cementerio`, function (op, ctx) { return l41ReanXRun(op, ctx, null); }, async function (op, pr) { return l41ReanXRun(op, pr.ctx, pr); });
+async function l41ReanXRun(op, ctx, pr) { const s = ctx.seat; const l = l41Gy(s).filter(c => isCreatureCard(c) && !/\blegendary\b/i.test(D(c).type_line || '') && (D(c).cmc || 0) === (op.n | 0)); if (!l.length) return; const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige la criatura`)) : bestBy(l, x => value(x)); if (!c) return; moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${cn(c)} al campo.`, 'good'); }
+
+// single abilities
+l31Op('l41DrawWin', 'Roba siete cartas; si tu biblioteca queda vacía, ganas la partida', function (op, ctx) { const s = ctx.seat; drawCards(s, 7); if (!G.over && alive(s) && !G.p[s].lib.length) l41Win(s, 'biblioteca vacía'); });
+EOE_TGT.l41Tuck3 = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && !isLand(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && !isLand(c) && !l21Hex(c, ctx.seat)), c => value(c)) || null };
+l31Op('l41Tuck3', 'Pon un permanente no tierra en la biblioteca de su propietario, tercero desde arriba', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; const o = t.owner; moveCard(t, 'lib', { pos: 'top' }); const L = G.p[o].lib; const i = L.indexOf(t.id); if (i >= 0) { L.splice(i, 1); L.splice(Math.min(2, L.length), 0, t.id); } log(`${cn(t)} va a la biblioteca de ${pn(o)}, tercero desde arriba.`); });
+l31Op('l41NissaForest', 'Hasta el final del turno, tus criaturas obtienen +1/+1 por cada Bosque que controlas y ganan arrollar', function (op, ctx) { const s = ctx.seat; const n = permsOf(s).filter(c => isType(c, 'forest')).length; for (const c of permsOf(s).filter(isCreature)) { c.tp += n; c.tt += n; c.tkw.push('trample'); } log(`Las criaturas de ${pn(s)} obtienen +${n}/+${n} y arrollar.`, 'good'); });
+l31Op('l41SorinVamp', 'Una criatura tuya gana toque mortal y vínculo vital; si es Vampiro, un contador +1/+1', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; t.tkw.push('deathtouch', 'lifelink'); if (isType(t, 'vampire')) addCounters(t, 1, 'p1', true); log(`${cn(t)} gana toque mortal y vínculo vital${isType(t, 'vampire') ? ' y un contador +1/+1' : ''}.`); });
+l31Op('l41CatsLife', 'Crea tantas fichas 2/2 Gato blancas como tus vidas', function (op, ctx) { const n = Math.max(0, G.p[ctx.seat].life); if (n) applyOp({ k: 'tokens', n, p: 2, t: 2, name: 'Cat', colors: ['W'], kws: [], tapped: false, artifact: false }, ctx, null); });
+EOE_TGT.l41Life10 = { valid: (op, ctx, x) => !!(x && x.pl != null && x.pl !== ctx.seat && alive(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => G.p[o].life); return o == null ? null : { pl: o }; } };
+l31Op('l41Life10', 'Las vidas de un oponente pasan a ser 10', function (op, ctx, t) { if (!t || t.pl == null) return; const p = G.p[t.pl]; const d = p.life - 10; if (d > 0) loseLife(t.pl, d); else if (d < 0) gainLife(t.pl, -d); log(`Las vidas de ${pn(t.pl)} pasan a ser 10.`, 'bad'); sba(); });
+l31Op('l41SacBiggest', 'Cada oponente sacrifica una criatura con la mayor fuerza entre las suyas', function (op, ctx) { for (const o of oppsOf(ctx.seat).filter(alive)) { const l = permsOf(o).filter(isCreature); if (!l.length) continue; const mx = Math.max(...l.map(P)); const c = bestBy(l.filter(x => P(x) === mx), x => -value(x)); if (c) { log(`${pn(o)} sacrifica ${cn(c)}.`); sacrifice(c); } } sba(); });
+l31Op('l41Onyx8', 'Cada oponente puede descartar una carta; si no, pierde 3 vidas. Siete veces', function (op, ctx) {
+  for (const o of oppsOf(ctx.seat).filter(alive)) { if (isBotSeat(o)) { for (let i = 0; i < 7 && alive(o); i++) { const h = l41Hand(o); if (h.length && G.p[o].life <= 12) { const c = bestBy(h, x => -value(x)); moveCard(c, 'gy'); log(`${pn(o)} descarta ${cn(c)}.`); } else { loseLife(o, 3); log(`${pn(o)} pierde 3 vidas.`, 'bad'); } } sba(); } else seatOps(o, [{ k: 'l41Onyx8H' }], { seat: o, src: l28Src(ctx) }, 'Professor Onyx'); }
+});
+l31Op('l41Onyx8H', 'Descarta una carta o pierde 3 vidas, siete veces', function () {}, async function (op, pr) { const o = pr.ctx.seat; for (let i = 0; i < 7 && alive(o) && !G.over; i++) { const h = l41Hand(o); const c = h.length ? __R(ME, G, await pickFromList(h, `${pr.title} (${i + 1} de 7): descarta una carta o cierra para perder 3 vidas`)) : null; if (c) { moveCard(c, 'gy'); log(`${pn(o)} descarta ${cn(c)}.`); } else { loseLife(o, 3); log(`${pn(o)} pierde 3 vidas.`, 'bad'); sba(); } } });
+EOE_TGT.l41LiliX = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => { const X = permsOf(ctx.seat).filter(c => isType(c, 'swamp')).length; return bestBy(permsAll().filter(c => isCreature(c) && c.ctl !== ctx.seat && !l21Hex(c, ctx.seat) && T(c) <= X), c => value(c)) || bestBy(permsOf(ctx.seat).filter(isCreature), c => value(c)) || null; } };
+l31Op('l41LiliX', 'Una criatura obtiene +X/+X o −X/−X (X = tus Pantanos) hasta el final del turno', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; if (!isBotSeat(ctx.seat)) { seatOps(ctx.seat, [{ k: 'l41LiliXH', id: t.id }], ctx, (l28Src(ctx) && D(l28Src(ctx)).name) || 'Liliana'); return; } l41LiliDo(ctx.seat, t, t.ctl !== ctx.seat ? -1 : 1); });
+l31Op('l41LiliXH', '+X/+X o −X/−X', function (op, ctx) { const t = G.cards[op.id]; if (t && t.zone === 'bf') l41LiliDo(ctx.seat, t, t.ctl !== ctx.seat ? -1 : 1); },
+  async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'bf') return; const i = __R(ME, G, await askChoice(`${pr.title}: ¿qué le das a ${D(c).name}?`, ['+X/+X', '−X/−X'])); if (c.zone === 'bf') l41LiliDo(pr.ctx.seat, c, i === 1 ? -1 : 1); });
+function l41LiliDo(s, t, sg) { const X = permsOf(s).filter(c => isType(c, 'swamp')).length; t.tp += sg * X; t.tt += sg * X; log(`${cn(t)} obtiene ${sg > 0 ? '+' : '−'}${X}/${sg > 0 ? '+' : '−'}${X} hasta el final del turno.`); sba(); }
+l31Op('l41Domri', 'Añade {R} o {G}; tus hechizos de criatura no pueden ser contrarrestados este turno', function (op, ctx) { const s = ctx.seat; const r = permsOf(s).filter(c => isType(c, 'mountain')).length, g = permsOf(s).filter(c => isType(c, 'forest')).length; l41AddMana(s, r > g ? 'G' : 'R', 1); G.p[s].l41NoCtrCre = l41T(); },
+  async function (op, pr) { const s = pr.ctx.seat; const i = __R(ME, G, await askChoice(`${pr.title}: ¿qué maná añades?`, ['{R}', '{G}'])); l41AddMana(s, i === 1 ? 'G' : 'R', 1); G.p[s].l41NoCtrCre = l41T(); });
+{ const _cs41d = castSpell; castSpell = function (s, c) { try { if (G && c && G.p[s] && G.p[s].l41NoCtrCre === l41T() && /\bcreature\b/i.test(D(c).type_line || '')) c.noCounter = true; } catch (e) { console.error(e); } return _cs41d.apply(this, arguments); }; }
+l31Op('l41Ajani15', 'Si tienes al menos 15 vidas más que al empezar, exilia este planeswalker y cada artefacto y criatura de tus oponentes', function (op, ctx) { const s = ctx.seat; const start = G.startLife || 40; if (G.p[s].life < start + 15) { log(`${pn(s)} no tiene 15 vidas más que al empezar.`); return; } const src = l28Src(ctx); if (src && src.zone === 'bf') moveCard(src, 'exile'); const l = permsAll().filter(c => c.ctl !== s && (isCreature(c) || isType(c, 'artifact'))); for (const c of l) moveCard(c, 'exile'); log(`${pn(s)} exilia ${l.length} artefactos y criaturas de sus oponentes.`, 'good'); });
+l31Op('l41TezDrain', 'Hace X de daño a cada oponente y ganas X vidas (X = tus artefactos)', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const X = permsOf(s).filter(c => isType(c, 'artifact')).length; for (const o of oppsOf(s).filter(alive)) damagePlayer(o, X, src); gainLife(s, X); log(`${src ? cn(src) : 'Tezzeret'} hace ${X} de daño a cada oponente y ${pn(s)} gana ${X} vidas.`, 'good'); sba(); });
+l31Op('l41TopArts', op => `Exilia las ${op.n} cartas de arriba y pon en el campo los artefactos`, function (op, ctx) { const s = ctx.seat; const top = l41Lib(s).slice(0, op.n); for (const c of top) moveCard(c, 'exile'); const arts = top.filter(c => isType(c, 'artifact')); for (const c of arts) moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} exilia ${top.length} cartas y pone en el campo ${arts.length} artefacto${arts.length === 1 ? '' : 's'}.`, 'good'); });
+EOE_TGT.l41AnyPl = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl)), target: (op, ctx) => { const o = op.self ? ctx.seat : weakestOpp(ctx.seat); return o == null ? null : { pl: o }; } };
+l31Op('l41JaceTop', 'Mira la carta de arriba de la biblioteca de un jugador; puedes ponerla al fondo', function (op, ctx, t) { if (!t || t.pl == null) return; if (!isBotSeat(ctx.seat)) { seatOps(ctx.seat, [{ k: 'l41JaceTopH', pl: t.pl }], ctx, (l28Src(ctx) && D(l28Src(ctx)).name) || 'Jace'); return; } const c = l41Lib(t.pl)[0]; if (!c) return; const mine = t.pl === ctx.seat; const bottom = mine ? (isLand(c) && G.p[ctx.seat].hand.some(id => isLand(G.cards[id]))) || value(c) < 3 : value(c) >= 4; if (bottom) moveCard(c, 'lib', { pos: 'bottom' }); log(`${pn(ctx.seat)} mira la carta de arriba de ${pn(t.pl)}${bottom ? ' y la pone al fondo' : ''}.`); });
+l31Op('l41JaceTopH', 'Mira la carta de arriba; puedes ponerla al fondo', function () {}, async function (op, pr) { const c = l41Lib(op.pl)[0]; if (!c) return; __R(ME, G, await reveal({ sub: 'Carta de arriba', cards: [c], title: `${G.p[op.pl].name}`, force: [pr.ctx.seat] })); if (__R(ME, G, await askYesNo(`${pr.title}: ¿poner ${D(c).name} al fondo de la biblioteca de ${G.p[op.pl].name}?`, ''))) { moveCard(c, 'lib', { pos: 'bottom' }); log(`${pn(pr.ctx.seat)} pone la carta de arriba de ${pn(op.pl)} al fondo.`); } else log(`${pn(pr.ctx.seat)} mira la carta de arriba de ${pn(op.pl)}.`); });
+EOE_TGT.l41JaceTop = EOE_TGT.l41AnyPl;
+EOE_TGT.l41JaceUlt = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => -G.p[o].lib.length); return o == null ? null : { pl: o }; } };
+EOE_TGT.l41SorinVamp = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && c.ctl === ctx.seat); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(isCreature), c => P(c) + (isType(c, 'vampire') ? 2 : 0)) || null };
+l31Op('l41JaceUlt', 'Exilia la biblioteca de un jugador; ese jugador baraja su mano en su biblioteca', function (op, ctx, t) { if (!t || t.pl == null) return; const o = t.pl; for (const c of l41Lib(o)) moveCard(c, 'exile'); for (const c of l41Hand(o)) moveCard(c, 'lib'); shuffle(G.p[o].lib); log(`${pn(o)} exilia su biblioteca y baraja su mano en ella.`, 'bad'); });
+l31Op('l41DihadaUlt', 'Gana el control de todos los permanentes no tierra hasta el final del turno; enderézalos; ganan prisa', function (op, ctx) { const s = ctx.seat; const l = permsAll().filter(c => !isLand(c)); for (const c of l) { fxThreaten(s, c); untapPerm(c); if (isCreature(c)) c.tkw.push('haste'); } log(`${pn(s)} gana el control de ${l.length} permanentes no tierra hasta el final del turno.`, 'good'); recomputeMods(); });
+l31Op('l41BolasUlt', 'Cada oponente que no controle una criatura legendaria o un planeswalker pierde la partida', function (op, ctx) { for (const o of oppsOf(ctx.seat).filter(alive)) if (!permsOf(o).some(c => isPW(c) || (isCreature(c) && /\blegendary\b/i.test(D(c).type_line || '')))) { log(`${pn(o)} no controla criaturas legendarias ni planeswalkers y pierde la partida.`, 'bad'); eliminate(o, 'Nicol Bolas, Dragon-God'); } sba(); });
+l31Op('l41Minsc', 'Sacrifica una criatura: hace daño igual a su fuerza a cualquier objetivo; si era un Hámster, roba esa cantidad', function (op, ctx) {
+  const s = ctx.seat, src = l28Src(ctx); const c = bestBy(permsOf(s).filter(isCreature), x => P(x) * 2 - value(x)); if (!c) return; const X = Math.max(0, P(c)), ham = isType(c, 'hamster'); sacrifice(c); log(`${pn(s)} sacrifica ${cn(c)}.`);
+  const kill = bestBy(permsAll().filter(x => x.ctl !== s && isCreature(x) && !l21Hex(x, s) && T(x) - (x.dmg || 0) <= X), x => value(x)); if (kill && value(kill) >= 4) l41DmgDo(s, src, X, [kill]); else { const o = weakestOpp(s); if (o != null) l41DmgDo(s, src, X, [{ pl: o }]); }
+  if (ham && X) { drawCards(s, X); log(`${pn(s)} roba ${X} cartas (era un Hámster).`); }
+}, async function (op, pr) {
+  const s = pr.ctx.seat, src = l28Src(pr.ctx); const c = __R(ME, G, await pickFromList(permsOf(s).filter(isCreature), `${pr.title}: sacrifica una criatura`)); if (!c) return; const X = Math.max(0, P(c)), ham = isType(c, 'hamster'); sacrifice(c); log(`${pn(s)} sacrifica ${cn(c)}.`);
+  const t = __R(ME, G, await pickTarget({ k: 'l41DmgEntP' }, pr.ctx, `${pr.title}: ${X} de daño a cualquier objetivo`)); if (t) l41DmgDo(s, src, X, [t.pl != null ? t : (t.card || t)]);
+  if (ham && X) { drawCards(s, X); log(`${pn(s)} roba ${X} cartas (era un Hámster).`); }
+});
+// Liliana, Dreadhorde General; Ajani, Nacatl Avenger: each opponent keeps one permanent of each type
+const L41_TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
+l31Op('l41KeepTypes', op => `Cada oponente elige un permanente${op.nonland ? ' no tierra' : ''} de cada tipo y sacrifica el resto`, function (op, ctx) {
+  for (const o of oppsOf(ctx.seat).filter(alive)) { if (isBotSeat(o)) l41KeepDo(o, op, l41KeepBot(o, op)); else seatOps(o, [{ k: 'l41KeepH', nonland: op.nonland, types: op.types }], { seat: o, src: l28Src(ctx) }, (l28Src(ctx) && D(l28Src(ctx)).name) || 'Planeswalker'); }
+});
+function l41KeepPool(o, op) { return permsOf(o).filter(c => !(op.nonland && isLand(c))); }
+function l41KeepBot(o, op) { const keep = new Set(); for (const ty of op.types || L41_TYPES) { const l = l41KeepPool(o, op).filter(c => isType(c, ty)); if (!l.length || l.some(c => keep.has(c))) continue; keep.add(bestBy(l, c => value(c) + (c.isCmd ? 50 : 0))); } return keep; }
+function l41KeepDo(o, op, keep) { const gone = l41KeepPool(o, op).filter(c => !keep.has(c)); for (const c of gone) sacrifice(c); log(`${pn(o)} se queda con ${[...keep].map(cn).join(', ') || 'nada'} y sacrifica ${gone.length} permanente${gone.length === 1 ? '' : 's'}.`, 'bad'); sba(); }
+l31Op('l41KeepH', 'Elige un permanente de cada tipo; sacrificas el resto', function (op, ctx) { l41KeepDo(ctx.seat, op, l41KeepBot(ctx.seat, op)); }, async function (op, pr) {
+  const o = pr.ctx.seat; const keep = new Set();
+  for (const ty of op.types || L41_TYPES) { const l = l41KeepPool(o, op).filter(c => isType(c, ty)); if (!l.length) continue; const c = l.length === 1 ? l[0] : __R(ME, G, await pickFromList(l, `${pr.title}: elige ${({ artifact: 'un artefacto', creature: 'una criatura', enchantment: 'un encantamiento', land: 'una tierra', planeswalker: 'un planeswalker', battle: 'una batalla' })[ty]} que conservas`)); keep.add(c || l[0]); }
+  l41KeepDo(o, op, keep);
+});
+// Sorin, Lord of Innistrad −7
+l31Op('l41SorinUlt', 'Destruye hasta tres criaturas o planeswalkers; vuelven al campo bajo tu control', function (op, ctx) { const s = ctx.seat; const l = permsAll().filter(c => c.ctl !== s && (isCreature(c) || isPW(c)) && !l21Hex(c, s)).sort((a, b) => value(b) - value(a)).slice(0, 3); l41SorinDo(s, l, l28Src(ctx)); },
+  async function (op, pr) { const s = pr.ctx.seat; const l = []; for (let i = 0; i < 3; i++) { const c = __R(ME, G, await pickFromList(permsAll().filter(c => (isCreature(c) || isPW(c)) && c !== l28Src(pr.ctx) && !l21Hex(c, s) && !l.includes(c)), `${pr.title}: objetivo ${i + 1} de hasta 3 (cierra para terminar)`)); if (!c) break; l.push(c); } l41SorinDo(s, l, l28Src(pr.ctx)); });
+function l41SorinDo(s, l, src) { const back = []; for (const c of l) { if (c === src) continue; destroy(c); if (c.zone === 'gy') back.push(c); } for (const c of back) moveCard(c, 'bf', { ctl: s }); if (back.length) log(`${pn(s)} devuelve al campo bajo su control: ${back.map(cn).join(', ')}.`, 'good'); }
+// Garruk, Cursed Huntsman: wolves that give loyalty to Garruk when they die
+l31Op('l41GarrukWolves', 'Crea dos fichas 2/2 Lobo negras y verdes que, al morir, ponen un contador de lealtad en cada Garruk tuyo', function (op, ctx) { const s = ctx.seat; for (let i = 0; i < 2 * fxTokMult(s); i++) { if (tokenCap(s)) break; const tk = makeToken(s, { name: 'Wolf', p: 2, t: 2, colors: ['B', 'G'], kws: [] }); if (tk) tk.l41Garruk = true; } log(`${pn(s)} crea dos fichas 2/2 Lobo.`); });
+{ const _mv41g = moveCard; moveCard = function (c, to, opts) { const was = c && c.zone, ctl = c && c.ctl; const r = _mv41g.apply(this, arguments); try { if (G && c && c.l41Garruk && was === 'bf' && to === 'gy' && G.p[ctl]) for (const x of permsOf(ctl).filter(x => isPW(x) && /\bgarruk\b/i.test(D(x).type_line || ''))) { addCounters(x, 1, 'loy', true); log(`${cn(x)} recibe un contador de lealtad (murió un Lobo).`); } } catch (e) { console.error(e); } return r; }; }
+// Oko, Thief of Crowns
+EOE_TGT.l41Elk = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && (isCreature(c) || isType(c, 'artifact')) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => { const foe = bestBy(permsAll().filter(c => c.ctl !== ctx.seat && isCreature(c) && !l21Hex(c, ctx.seat) && value(c) >= 5), c => value(c)); if (foe) return foe; return bestBy(permsOf(ctx.seat).filter(c => isType(c, 'artifact') && !isCreature(c) && c.token), c => -value(c)) || null; } };
+l31Op('l41Elk', 'Un artefacto o criatura pierde todas sus habilidades y es una criatura Alce verde 3/3', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; t.fxLoseUntil = { t: 1e9, s: -1 }; t.setBase = [3, 3]; t.addTypes = [...(t.addTypes || []).filter(x => x !== 'Creature' && x !== 'Elk'), 'Creature', 'Elk']; t.l41Elk = true; log(`${cn(t)} pierde todas sus habilidades y es una criatura Alce 3/3.`); recomputeMods(); });
+l31Op('l41OkoSwap', 'Intercambia el control de un artefacto o criatura tuyo y una criatura de fuerza 3 o menos de un oponente', function (op, ctx) { const s = ctx.seat; const theirs = bestBy(permsAll().filter(c => c.ctl !== s && isCreature(c) && P(c) <= 3 && !l21Hex(c, s)), c => value(c)); const mine = bestBy(permsOf(s).filter(c => (isCreature(c) || isType(c, 'artifact')) && c !== l28Src(ctx)), c => -value(c)); l41SwapDo(s, mine, theirs); },
+  async function (op, pr) { const s = pr.ctx.seat; const mine = __R(ME, G, await pickFromList(permsOf(s).filter(c => (isCreature(c) || isType(c, 'artifact')) && c !== l28Src(pr.ctx)), `${pr.title}: tu artefacto o criatura`)); if (!mine) return; const theirs = __R(ME, G, await pickFromList(permsAll().filter(c => c.ctl !== s && isCreature(c) && P(c) <= 3 && !l21Hex(c, s)), `${pr.title}: criatura de un oponente con fuerza 3 o menos`)); l41SwapDo(s, mine, theirs); });
+function l41SwapDo(s, mine, theirs) { if (!mine || !theirs || mine.zone !== 'bf' || theirs.zone !== 'bf') return; const o = theirs.ctl; theirs.ctl = s; mine.ctl = o; theirs.fxCtlBack = null; mine.fxCtlBack = null; theirs.sick = true; mine.sick = true; log(`${pn(s)} intercambia el control de ${cn(mine)} y ${cn(theirs)} con ${pn(o)}.`); recomputeMods(); render(); }
+// Daretti, Scrap Savant −2
+l31Op('l41Daretti', 'Sacrifica un artefacto; si lo haces, devuelve un artefacto de tu cementerio al campo', function (op, ctx) { const s = ctx.seat; const sac = bestBy(permsOf(s).filter(c => isType(c, 'artifact')), c => -value(c)); const back = bestBy(l41Gy(s).filter(c => isType(c, 'artifact')), c => value(c)); if (!sac || !back || value(back) <= value(sac)) return; sacrifice(sac); moveCard(back, 'bf', { ctl: s }); log(`${pn(s)} sacrifica ${cn(sac)} y devuelve ${cn(back)} al campo.`, 'good'); },
+  async function (op, pr) { const s = pr.ctx.seat; const sac = __R(ME, G, await pickFromList(permsOf(s).filter(c => isType(c, 'artifact')), `${pr.title}: sacrifica un artefacto`)); if (!sac) return; const gy = l41Gy(s).filter(c => isType(c, 'artifact') && c !== sac); sacrifice(sac); const back = gy.length ? __R(ME, G, await pickFromList(l41Gy(s).filter(c => isType(c, 'artifact')), `${pr.title}: artefacto de tu cementerio que vuelve`)) : null; if (back) { moveCard(back, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${cn(back)} al campo.`, 'good'); } });
+// Wrenn and Seven −8
+l31Op('l41WrennUlt', 'Devuelve a tu mano todas las cartas de permanente de tu cementerio; no tienes tamaño máximo de mano', function (op, ctx) { const s = ctx.seat; const l = l41Gy(s).filter(c => !/\b(instant|sorcery)\b/i.test(D(c).type_line || '')); for (const c of l) moveCard(c, 'hand'); G.p[s].noMaxHand = true; log(`${pn(s)} devuelve ${l.length} cartas a su mano y obtiene un emblema: no tiene tamaño máximo de mano.`, 'good'); });
+// Tezzeret, the Seeker −5
+l31Op('l41Arts55', 'Tus artefactos son criaturas artefacto 5/5 hasta el final del turno', function (op, ctx) { const s = ctx.seat; const l = permsOf(s).filter(c => isType(c, 'artifact')); for (const c of l) { if (!isCreature(c)) { c.addTypes = [...(c.addTypes || []), 'Creature']; (c.l31Ty ||= []).push(['Creature', l41T()]); c.sick = c.sick && c.l41EnterT === l41T(); } c.l41Base55 = l41T(); } log(`Los artefactos de ${pn(s)} son criaturas 5/5 hasta el final del turno.`, 'good'); recomputeMods(); });
+{ const _P41 = P; P = function (c) { const r = _P41.apply(this, arguments); try { if (G && c && c.l41Base55 === l41T() && c.zone === 'bf') return r - basePT(D(c).power) + 5; } catch (e) { console.error(e); } return r; }; }
+{ const _T41 = T; T = function (c) { const r = _T41.apply(this, arguments); try { if (G && c && c.l41Base55 === l41T() && c.zone === 'bf') return r - basePT(D(c).toughness) + 5; } catch (e) { console.error(e); } return r; }; }
+// Aminatou +? «exile another target permanent you own, then return it to the battlefield under your control»
+l31Op('l41FlickOwn', 'Exilia otro permanente tuyo y devuélvelo al campo bajo tu control', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const c = bestBy(permsAll().filter(x => x.owner === s && x !== src && !x.token && ((AB(x).etb || []).length || x.ctl !== s)), x => (AB(x).etb || []).length * 3 + (x.ctl !== s ? 6 : 0) + value(x)); if (!c) return; moveCard(c, 'exile'); moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} exilia ${cn(c)} y lo devuelve al campo.`); },
+  async function (op, pr) { const s = pr.ctx.seat, src = l28Src(pr.ctx); const c = __R(ME, G, await pickFromList(permsAll().filter(x => x.owner === s && x !== src), `${pr.title}: elige otro permanente tuyo`)); if (!c) return; moveCard(c, 'exile'); if (!c.token) moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} exilia ${cn(c)} y lo devuelve al campo.`); });
+// two extra turns
+// Chandra, Hope's Beacon +2
+l31Op('l41Mana2Any', 'Añade dos manás en cualquier combinación de colores', function (op, ctx) { const p = G.p[ctx.seat]; p.pool = p.pool || []; for (let i = 0; i < 2; i++) p.pool.push({ src: -1, cols: [...COLORS], cre: false }); log(`${pn(ctx.seat)} añade dos manás de cualquier color.`); });
+
+/* ---------- planeswalker sentences ---------- */
+Object.assign(L31_TWO, {
+  'each opponent chooses a permanent they control of each permanent type and sacrifices the rest': [{ k: 'l41KeepTypes' }],
+  'each opponent chooses an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents they control, then sacrifices the rest': [{ k: 'l41KeepTypes', nonland: true, types: ['artifact', 'creature', 'enchantment', 'planeswalker'] }],
+  'draw seven cards. then if your library has no cards in it, you win the game': [{ k: 'l41DrawWin' }],
+  'until your next turn, you may cast sorcery spells as though they had flash': [{ k: 'l41SorcFlash' }],
+  'search your library for an artifact card with mana value x or less, put it onto the battlefield, then shuffle': [{ k: 'l41Tutor', f: 'artifact', to: 'bf', n: 'x', mvX: true }],
+  'artifacts you control become artifact creatures with base power and toughness 5/5 until end of turn': [{ k: 'l41Arts55' }],
+  'target artifact or creature loses all abilities and becomes a green elk creature with base power and toughness 3/3': [{ k: 'l41Elk' }],
+  'exchange control of target artifact or creature you control and target creature an opponent controls with power 3 or less': [{ k: 'l41OkoSwap' }],
+  'take two extra turns after this one': [{ k: 'extraTurn' }, { k: 'extraTurn' }],
+  'target creature gets +x/+x or -x/-x until end of turn, where x is the number of swamps you control': [{ k: 'l41LiliX' }],
+  'each opponent sacrifices a creature with the greatest power among creatures that player controls': [{ k: 'l41SacBiggest' }],
+  'each opponent may discard a card. if they don\'t, they lose 3 life. repeat this process six more times': [{ k: 'l41Onyx8' }],
+  'return all permanent cards from your graveyard to your hand. you get an emblem with "you have no maximum hand size."': [{ k: 'l41WrennUlt' }],
+  'return all permanent cards from your graveyard to your hand. you get an emblem with "you have no maximum hand size"': [{ k: 'l41WrennUlt' }],
+  'add {r} or {g}. creature spells you cast this turn can\'t be countered': [{ k: 'l41Domri' }],
+  'if you have at least 15 life more than your starting life total, exile ~ and each artifact and creature your opponents control': [{ k: 'l41Ajani15' }],
+  '~ deals x damage to each opponent, where x is the number of artifacts you control. you gain x life': [{ k: 'l41TezDrain' }],
+  'exile the top ten cards of your library. put all artifact cards from among them onto the battlefield': [{ k: 'l41TopArts', n: 10 }],
+  'look at the top card of target player\'s library. you may put that card on the bottom of that player\'s library': [{ k: 'l41JaceTop' }],
+  'exile all cards from target player\'s library, then that player shuffles their hand into their library': [{ k: 'l41JaceUlt' }],
+  '~ deals x damage to target creature or planeswalker. if a permanent dealt damage this way would die this turn, exile it instead': [{ k: 'l41DmgEx', n: 'x' }],
+  'gain control of all nonland permanents until end of turn. untap them. they gain haste until end of turn': [{ k: 'l41DihadaUlt' }],
+  'each opponent who doesn\'t control a legendary creature or planeswalker loses the game': [{ k: 'l41BolasUlt' }],
+  'put target nonland permanent into its owner\'s library third from the top': [{ k: 'l41Tuck3' }],
+  'create two 2/2 black and green wolf creature tokens with "when ~ dies, put a loyalty counter on each ~ you control."': [{ k: 'l41GarrukWolves' }],
+  'until end of turn, creatures you control get +1/+1 for each forest you control and gain trample': [{ k: 'l41NissaForest' }],
+  'target creature you control gains deathtouch and lifelink until end of turn. if it\'s a vampire, put a +1/+1 counter on it': [{ k: 'l41SorinVamp' }],
+  'sacrifice a creature. when you do, ~ deals x damage to any target, where x is that creature\'s power. if the sacrificed creature was a hamster, draw x cards': [{ k: 'l41Minsc' }],
+  'target opponent\'s life total becomes 10': [{ k: 'l41Life10' }],
+  '~ deals x damage to each of up to two targets': [{ k: 'l41DmgN', n: 'x', k2: 2 }],
+  '~ deals x damage to each of up to three targets': [{ k: 'l41DmgN', n: 'x', k2: 3 }],
+  'add two mana in any combination of colors': [{ k: 'l41Mana2Any' }],
+  'create x 2/2 white cat creature tokens, where x is your life total': [{ k: 'l41CatsLife' }],
+  'until end of turn, up to one target creature gets +1/+1 and gains first strike, vigilance, and lifelink': () => parseEffects('up to one target creature gets +1/+1 and gains first strike, vigilance, and lifelink until end of turn'),
+  'destroy up to three target creatures and/or other planeswalkers. return each card put into a graveyard this way to the battlefield under your control': [{ k: 'l41SorinUlt' }],
+  'return target nonlegendary creature card with mana value x from your graveyard to the battlefield': [{ k: 'l41ReanX', n: 'x' }],
+  'sacrifice an artifact. if you do, return target artifact card from your graveyard to the battlefield': [{ k: 'l41Daretti' }],
+  'exile another target permanent you own, then return it to the battlefield under your control': [{ k: 'l41FlickOwn' }]
+});
+// emblems and «until your next turn, up to one target creature gains …» as whole sentences
+{ const _s41e = l31Sent2; l31Sent2 = function (t, first) {
+  const e = l41EmblemOps(t); if (e) return e;
+  const m = t.match(/^until your next turn, up to one target (legendary )?creature gains ([a-z ,]+)$/) || t.match(/^up to one target (legendary )?creature gains ([a-z ,]+) until your next turn$/);
+  if (m) { const kws = kwList(m[2]); if (kws.length) return [{ k: 'l41KwNext', kws, leg: !!m[1] }]; }
+  return _s41e.apply(this, arguments);
+}; }
+// the parseEffects entry point also asks for emblems (they are whole sentences with quotes)
+{ const _pe41 = parseEffects; parseEffects = function (s) { const r = _pe41.apply(this, arguments); if (r && r.length) return r; try { if (typeof s === 'string' && /emblem with "|until your next turn, up to one target|gains [a-z ,]+ until your next turn/.test(s)) { const t = l31Pron(s.trim().replace(/\.$/, '')); const e = l41EmblemOps(t); if (e) return e; const z = l31Sent2(t, true); if (z && z.length) return z; } } catch (e) { console.error(e); } return r; }; }
+
+/* ---------- Tanda 41, part 4: more planeswalker abilities and the creatures that transform into planeswalkers ---------- */
+// «exile ~, then return ~ (him / her) to the battlefield transformed» reads like «… return it …», which the engine already knows
+{ const _pe41t = parseEffects; parseEffects = function (s) { if (typeof s === 'string' && /exile ~, then return (?:~|him|her) to the battlefield transformed/.test(s)) s = s.replace(/exile ~, then return (?:~|him|her) to the battlefield transformed/, 'exile ~, then return it to the battlefield transformed'); return _pe41t.call(this, s); }; }
+l31Op('l41LoseGy', 'Cada oponente pierde tantas vidas como cartas tiene en su cementerio', function (op, ctx) { for (const o of oppsOf(ctx.seat).filter(alive)) { const n = G.p[o].gy.length; if (n) { loseLife(o, n); log(`${pn(o)} pierde ${n} vidas.`, 'bad'); } } sba(); });
+l31Op('l41PowEach', 'Cada criatura tuya hace daño igual a su fuerza a cada oponente', function (op, ctx) { const s = ctx.seat; const cs = permsOf(s).filter(isCreature); for (const c of cs) { const n = Math.max(0, P(c)); if (n) for (const o of oppsOf(s).filter(alive)) damagePlayer(o, n, c); } log(`Las criaturas de ${pn(s)} hacen daño igual a su fuerza a cada oponente.`, 'good'); sba(); });
+l31Op('l41StealAll', 'Gana el control de todas las criaturas hasta el final del turno; enderézalas; ganan prisa', function (op, ctx) { const s = ctx.seat; const l = permsAll().filter(c => isCreature(c) && c.ctl !== s); for (const c of l) { fxThreaten(s, c); untapPerm(c); c.tkw.push('haste'); } log(`${pn(s)} gana el control de ${l.length} criaturas hasta el final del turno.`, 'good'); recomputeMods(); });
+l31Op('l41ExAllOpp', 'Exilia este planeswalker y cada criatura de tus oponentes', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); if (src && src.zone === 'bf') moveCard(src, 'exile'); const l = permsAll().filter(c => c.ctl !== s && isCreature(c)); for (const c of l) moveCard(c, 'exile'); log(`${pn(s)} exilia ${l.length} criaturas de sus oponentes.`, 'good'); });
+l31Op('l41ReturnMV', op => `Devuelve al campo cada permanente no tierra de valor de maná ${op.n} o menos de tu cementerio`, function (op, ctx) { const s = ctx.seat; const l = l41Gy(s).filter(c => !/\b(instant|sorcery|land)\b/i.test(D(c).type_line || '') && (D(c).cmc || 0) <= op.n); for (const c of l) moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${l.length} permanentes de su cementerio al campo.`, 'good'); });
+l31Op('l41ShuffleAll', 'Cada jugador baraja su mano y su cementerio en su biblioteca', function (op, ctx) { for (const o of aliveSeats()) { for (const c of [...l41Hand(o), ...l41Gy(o)]) moveCard(c, 'lib'); shuffle(G.p[o].lib); } log('Cada jugador baraja su mano y su cementerio en su biblioteca.'); });
+l31Op('l41TopToHandDrain', 'Pon en tu mano la carta de arriba; cada oponente pierde vidas igual a su valor de maná', function (op, ctx) { const s = ctx.seat; const c = l41Lib(s)[0]; if (!c) return; moveCard(c, 'hand'); const n = D(c).cmc || 0; log(`${pn(s)} muestra ${cn(c)} y la pone en su mano.`); if (n) for (const o of oppsOf(s).filter(alive)) loseLife(o, n); sba(); });
+// Vraska the Unseen −7: assassins that make the player they hit lose the game
+l31Op('l41Assassins', 'Crea tres fichas 1/1 Asesino negras: cuando una hace daño de combate a un jugador, ese jugador pierde la partida', function (op, ctx) { const s = ctx.seat; for (let i = 0; i < 3 * fxTokMult(s); i++) { if (tokenCap(s)) break; const tk = makeToken(s, { name: 'Assassin', p: 1, t: 1, colors: ['B'], kws: [] }); if (tk) tk.l41Assassin = true; } log(`${pn(s)} crea tres fichas 1/1 Asesino.`); });
+{ const _ch41a = ewCombatHit; ewCombatHit = function (x) { const r = _ch41a.apply(this, arguments); try { if (G && x && x.src && x.src.l41Assassin && x.pl != null && alive(x.pl)) { log(`El Asesino de ${pn(x.src.ctl)}: ${pn(x.pl)} pierde la partida.`, 'bad'); eliminate(x.pl, 'Vraska the Unseen'); sba(); } } catch (e) { console.error(e); } return r; }; }
+// Liliana of the Veil −6: two piles
+EOE_TGT.l41Piles = { valid: (op, ctx, x) => !!(x && x.pl != null && alive(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => permsOf(o).reduce((a, c) => a + value(c), 0)); return o == null ? null : { pl: o }; } };
+function l41PilesBot(l) { const a = [], b = []; let va = 0, vb = 0; for (const c of l.slice().sort((x, y) => value(y) - value(x))) { if (va <= vb) { a.push(c); va += value(c); } else { b.push(c); vb += value(c); } } return [a, b]; }
+function l41PilesSac(o, pile) { for (const c of pile) if (c.zone === 'bf') sacrifice(c); log(`${pn(o)} sacrifica el montón: ${pile.map(cn).join(', ') || 'vacío'}.`, 'bad'); sba(); }
+function l41PilesChoose(ctx, o, a, b) {
+  log(`Montones de ${pn(o)}: A (${a.map(cn).join(', ') || 'vacío'}) y B (${b.map(cn).join(', ') || 'vacío'}).`);
+  if (isBotSeat(o)) { const va = a.reduce((x, c) => x + value(c) + (c.isCmd ? 50 : 0), 0), vb = b.reduce((x, c) => x + value(c) + (c.isCmd ? 50 : 0), 0); l41PilesSac(o, va <= vb ? a : b); }
+  else seatOps(o, [{ k: 'l41PileChoose', a: a.map(c => c.id), b: b.map(c => c.id) }], { seat: o, src: l28Src(ctx) }, 'Liliana of the Veil');
+}
+l31Op('l41Piles', 'Separa los permanentes de un jugador en dos montones; ese jugador sacrifica el montón que elija', function (op, ctx, t) { if (!t || t.pl == null) return; if (!isBotSeat(ctx.seat)) { seatOps(ctx.seat, [{ k: 'l41PilesH', pl: t.pl }], ctx, (l28Src(ctx) && D(l28Src(ctx)).name) || 'Liliana'); return; } const [a, b] = l41PilesBot(permsOf(t.pl)); l41PilesChoose(ctx, t.pl, a, b); });
+l31Op('l41PilesH', 'Separa sus permanentes en dos montones', function (op, ctx) { const [a, b] = l41PilesBot(permsOf(op.pl)); l41PilesChoose(ctx, op.pl, a, b); },
+  async function (op, pr) { const all = permsOf(op.pl); const a = [];
+    for (;;) { const rest = all.filter(c => !a.includes(c)); if (!rest.length) break; const c = __R(ME, G, await pickFromList(rest, `${pr.title}: montón A (${a.length} cartas). Elige otra carta o cierra para terminar; el resto va al montón B`)); if (!c) break; a.push(c); }
+    l41PilesChoose(pr.ctx, op.pl, a.filter(c => c.zone === 'bf'), permsOf(op.pl).filter(c => !a.includes(c))); });
+l31Op('l41PileChoose', 'Elige qué montón sacrificas', function (op, ctx) { const a = op.a.map(id => G.cards[id]), b = op.b.map(id => G.cards[id]); const va = a.reduce((x, c) => x + value(c), 0), vb = b.reduce((x, c) => x + value(c), 0); l41PilesSac(ctx.seat, va <= vb ? a : b); },
+  async function (op, pr) { const a = op.a.map(id => G.cards[id]), b = op.b.map(id => G.cards[id]); const nm = l => l.map(c => D(c).name).join(', ') || 'vacío'; const i = __R(ME, G, await askChoice(`${pr.title}: ¿qué montón sacrificas?`, [`Montón A: ${nm(a)}`, `Montón B: ${nm(b)}`])); l41PilesSac(pr.ctx.seat, i === 1 ? b : a); });
+Object.assign(L31_TWO, {
+  'search your library for any number of dragon creature cards, put them onto the battlefield, then shuffle': [{ k: 'l41Tutor', f: 'dragon creature', to: 'bf', cnt: 99 }],
+  'search your library for any number of elf creature cards, put them onto the battlefield, then shuffle': [{ k: 'l41Tutor', f: 'elf creature', to: 'bf', cnt: 99 }],
+  'each opponent loses life equal to the number of cards in their graveyard': [{ k: 'l41LoseGy' }],
+  'each creature you control deals damage equal to its power to each opponent': [{ k: 'l41PowEach' }],
+  'gain control of all creatures until end of turn. untap them. they gain haste until end of turn': [{ k: 'l41StealAll' }],
+  'exile ~ and each creature your opponents control': [{ k: 'l41ExAllOpp' }],
+  'each player shuffles their hand and graveyard into their library': [{ k: 'l41ShuffleAll' }],
+  'reveal the top card of your library and put that card into your hand. each opponent loses life equal to its mana value': [{ k: 'l41TopToHandDrain' }],
+  'separate all permanents target player controls into two piles. that player sacrifices all permanents in the pile of their choice': [{ k: 'l41Piles' }]
+});
+{ const _s41f = l31Sent2; l31Sent2 = function (t, first) {
+  let m = t.match(/^return all nonland permanent cards with mana value (\d+) or less from your graveyard to the battlefield$/); if (m) return [{ k: 'l41ReturnMV', n: +m[1] }];
+  if (/^create three 1\/1 black assassin creature tokens with "whenever (?:~|this creature) deals combat damage to a player, that player loses the game\.?"$/.test(t)) return [{ k: 'l41Assassins' }];
+  return _s41f.apply(this, arguments);
+}; }
 </script>
 
 <script src="/config.js"></script>
