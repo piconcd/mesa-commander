@@ -28367,6 +28367,291 @@ l31Op('l48Spark', 'Tus planeswalkers elegidos son Pájaros 3/3 con vuelo y antim
 }; }
 // copies that are «not legendary» (Jace, Mirror Mage, and the other non-legendary copies of the engine) are not hit by the legend rule
 { const _lx48 = l36Exempt; l36Exempt = function (c) { if (c && c.x26NoLegend) return true; return _lx48.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 49: precons, first big batch. The cards that appear in the most precons and did not work:
+   Thriving lands, curses (auras that enchant a player), Return to Dust, Kher Keep, Magmaquake, Arasta,
+   Martial Impetus, Duelist's Heritage, Myr Battlesphere, Coiling Oracle, Agitator Ant, Orzhov Advokist and more.
+   ===================================================================== */
+const l49Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 49', e); return undefined; } };
+const L49_COLS = ['W', 'U', 'B', 'R', 'G'];
+const L49_CN = { W: 'blanco', U: 'azul', B: 'negro', R: 'rojo', G: 'verde' };
+const L49_CW = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+const l49Hand = s => G.p[s].hand.map(id => G.cards[id]).filter(Boolean);
+const l49X = ctx => (ctx && ctx.amount) || (ctx && ctx.src && ((G.cards[ctx.src.id] || ctx.src).xPaid || (G.cards[ctx.src.id] || ctx.src).xVal)) || 0;
+const l49Pl = d => typeof d === 'number' ? d : (d != null && /^\d+$/.test(String(d)) ? +d : null);
+const l49Tok = {}; const l49TokOps = t => (l49Tok[t] ||= parseEffects(t));
+const l49MakeTok = (s, text, src, n = 1) => { const ops = l49TokOps(text).map(o => Object.assign({}, o, { n: (o.n || 1) * n })); runOpsAI(ops, { seat: s, src }); };
+const L49_GOLD = { name: 'Gold', p: null, t: null, type: 'Token Artifact — Gold', text: '{T}, Sacrifice this artifact: Add one mana of any color.', colors: [] }; // the engine reads the mana of a Gold token like a Treasure's
+// an op where a player may have to choose: the bots decide with «ai», the humans are asked (same pattern as the rest of the engine)
+function l49Ch(k, text, gen, who) {
+  CHGEN[k] = gen; CHWHO[k] = who || (s => [s]);
+  XOPS[k] = function (op, ctx) { chGo(k, ctx.seat, op, ctx); };
+  XPROMPT[k] = async function (op, pr) { __R(ME, G, await chRunAsync(CHGEN[k](pr.ctx.seat, op, pr.ctx))); render(); };
+  XTEXT[k] = typeof text === 'function' ? text : () => text;
+}
+const l49Simple = (k, text, fn) => { XOPS[k] = function (op, ctx) { l49Ok(fn, op, ctx); }; XPROMPT[k] = async function (op, pr) { l49Ok(fn, op, pr.ctx); render(); }; XTEXT[k] = typeof text === 'function' ? text : () => text; };
+
+/* ---------- colours: the Thriving lands ---------- */
+function l49Ident(s) { const set = new Set(); for (const c of Object.values(G.cards)) if (c && c.owner === s && c.isCmd) for (const q of (D(c).ci || D(c).colors || [])) set.add(q); return [...set]; }
+function l49BotCol(s, not) {
+  const cand = L49_COLS.filter(q => q !== not); const id = l49Ident(s).filter(q => q !== not);
+  const pool = id.length ? id : cand; const cnt = {};
+  for (const id2 of [...G.p[s].hand, ...G.p[s].lib]) { const c = G.cards[id2]; if (!c) continue; for (const q of (String(D(c).mana_cost || '').match(/\{[WUBRG]\}/g) || [])) cnt[q[1]] = (cnt[q[1]] || 0) + 1; }
+  return pool.slice().sort((a, b) => (cnt[b] || 0) - (cnt[a] || 0))[0] || cand[0];
+}
+l49Ch('l49Thrive', 'Elegir un color', function* (s, op) {
+  const c = G.cards[op.id]; if (!c || c.zone !== 'bf') return; const base = AB(c).l49Thrive; const cols = L49_COLS.filter(q => q !== base);
+  const i = yield { t: 'ask', o: s, title: `${D(c).name}: elige un color distinto del ${L49_CN[base]}`, labels: cols.map(q => L49_CN[q]), ai: () => Math.max(0, cols.indexOf(l49BotCol(s, base))) };
+  c.l49Col = cols[i] || c.l49Col || cols[0]; log(`${cn(c)}: ${pn(s)} elige el ${L49_CN[c.l49Col]}.`);
+});
+{ const _mo49 = manaOf; manaOf = function (c) {
+  const m = _mo49.apply(this, arguments);
+  try { if (m && c && c.l49Col && AB(c).l49Thrive && (m.amt || 1) === 1 && !m.cols.includes('ANY') && !m.cols.includes(c.l49Col)) return Object.assign({}, m, { cols: [...m.cols, c.l49Col] }); } catch (e) { console.error(e); }
+  return m;
+}; }
+
+/* ---------- curses: auras that enchant a player ---------- */
+// the engine only knew how to attach auras to permanents, so a curse found no target and went to the graveyard;
+// now it stays on the battlefield and remembers the player it enchants
+{ const _ab49 = abOf; abOf = function (d) {
+  const a = _ab49.apply(this, arguments);
+  try { if (a && a !== EMPTY_AB && !a.l49Done) { a.l49Done = true; if (a.enchant === 'player') { a.enchant = null; a.l49Curse = true; } if (d && /\bequipment\b/i.test(d.type_line || "") && /equipped creature[^\n]* is goaded/.test(String(d.oracle_text || '').toLowerCase())) a.l30Goad = true; } } catch (e) { console.error(e); }
+  return a;
+}; }
+const l49CursePl = x => x && x.zone === 'bf' && x.l49Pl != null && G.p[x.l49Pl] && alive(x.l49Pl) ? x.l49Pl : null;
+l49Ch('l49CursePick', 'Elegir el jugador encantado', function* (s, op) {
+  const c = G.cards[op.id]; if (!c || c.zone !== 'bf') return;
+  const seats = [...oppsOf(s).filter(alive), s];
+  const i = yield { t: 'ask', o: s, title: `${D(c).name}: elige el jugador al que encanta`, labels: seats.map(q => G.p[q].name + (q === s ? ' (tú)' : '')), ai: () => Math.max(0, seats.indexOf(bestBy(oppsOf(s).filter(alive), o => threatOf(o) + Math.random() * 0.01))) };
+  c.l49Pl = seats[i] != null ? seats[i] : seats[0]; log(`${cn(c)} encanta a ${pn(c.l49Pl)}.`);
+});
+{ const _oe49 = onEnter; onEnter = function (c) {
+  const r = _oe49.apply(this, arguments);
+  l49Ok(() => {
+    if (!G || !c || c.zone !== 'bf') return; const a = AB(c);
+    if (a.l49Thrive) { c.l49Col = l49BotCol(c.ctl, a.l49Thrive); if (isBotSeat(c.ctl)) log(`${cn(c)}: ${pn(c.ctl)} elige el ${L49_CN[c.l49Col]}.`); else trigger(c, [{ k: 'l49Thrive', id: c.id }]); }
+    if (a.l49Curse) { c.l49Pl = bestBy(oppsOf(c.ctl).filter(alive), o => threatOf(o) + Math.random() * 0.01); if (isBotSeat(c.ctl)) { if (c.l49Pl != null) log(`${cn(c)} encanta a ${pn(c.l49Pl)}.`); } else trigger(c, [{ k: 'l49CursePick', id: c.id }]); }
+  });
+  return r;
+}; }
+// what each curse does when the enchanted player is attacked
+const L49_CURSE_EACH = { gold: 'crea una ficha de Oro', zombie: 'crea una ficha de Zombi 2/2', draw: 'roba una carta', untap: 'endereza sus permanentes que no son tierra' };
+function l49CurseDo(kind, s, x) {
+  if (kind === 'gold') makeToken(s, L49_GOLD);
+  else if (kind === 'zombie') l49MakeTok(s, 'create a 2/2 black zombie creature token', x);
+  else if (kind === 'draw') drawCards(s, 1);
+  else if (kind === 'untap') permsOf(s).filter(y => !isLand(y)).forEach(untapPerm);
+  log(`${cn(x)}: ${pn(s)} ${L49_CURSE_EACH[kind]}.`);
+}
+l49Ch('l49Curse', o => o.kind === 'shallow' ? 'El jugador atacante puede crear un Zombi 2/2 girado' : o.kind === 'chaos' ? 'El jugador atacante puede descartar una carta y robar otra' : 'Tú y cada oponente que lo ataca: ' + L49_CURSE_EACH[o.kind], function* (s, op, ctx) {
+  const x = ctx.src && G.cards[ctx.src.id]; if (!x) return;
+  if (op.kind === 'shallow') { const a = op.atk; if (!alive(a)) return; const k = yield { t: 'ask', o: a, title: `${D(x).name}: ¿creas una ficha de Zombi 2/2 girada?`, labels: ['Sí', 'No'], ai: () => 0 }; if (k === 0) { l49MakeTok(a, 'create a tapped 2/2 black zombie creature token', x); log(`${cn(x)}: ${pn(a)} crea un Zombi 2/2 girado.`); } return; }
+  if (op.kind === 'chaos') {
+    const a = op.atk; if (!alive(a) || !G.p[a].hand.length) return;
+    const k = yield { t: 'ask', o: a, title: `${D(x).name}: ¿descartas una carta para robar otra?`, labels: ['Sí', 'No'], ai: () => (l49Hand(a).some(c => isLand(c)) && permsOf(a).filter(isLand).length >= 5) || G.p[a].hand.length >= 5 ? 0 : 1 };
+    if (k !== 0) return; const picks = yield* chDiscPhase(a, [a], 1, D(x).name); if (chDiscDo(s, picks, D(x).name)) { drawCards(a, 1); log(`${cn(x)}: ${pn(a)} roba una carta.`); } return;
+  }
+  l49CurseDo(op.kind, s, x); if (op.atk != null && op.atk !== s && alive(op.atk)) l49CurseDo(op.kind, op.atk, x);
+}, (s, op) => op.kind === 'shallow' || op.kind === 'chaos' ? [op.atk] : []);
+
+/* ---------- Myr Battlesphere, Agitator Ant, Orzhov Advokist, Duneblast, Champion of Wits, Sandstone Oracle ---------- */
+l49Ch('l49Myr', 'Girar X Myr enderezados: +X/+0 y X de daño al jugador atacado', function* (s, op, ctx) {
+  const x = ctx.src && G.cards[ctx.src.id]; if (!x || x.zone !== 'bf') return;
+  const myr = permsOf(s).filter(c => c !== x && isCreature(c) && !c.tapped && l42Typ(c, 'myr') && c.atk == null);
+  if (!myr.length) return;
+  const labels = myr.map((_, i) => `${i + 1}`); labels.unshift('0');
+  const k = yield { t: 'ask', o: s, title: `${D(x).name}: ¿cuántos Myr enderezados giras?`, labels, ai: () => myr.length };
+  const n = Math.max(0, Math.min(myr.length, +k || 0)); if (!n) return;
+  const chosen = myr.length === n ? myr : yield { t: 'pickN', o: s, list: myr, n, title: `${D(x).name}: elige los Myr que giras`, ai: l => l.slice().sort((a, b) => value(a) - value(b)).slice(0, n) };
+  for (const c of chosen) tapPerm(c);
+  x.tp = (x.tp || 0) + n; const d = l49Pl(x.atk); log(`${cn(x)}: ${pn(s)} gira ${n} Myr; obtiene +${n}/+0.`);
+  if (d != null && alive(d)) { damagePlayer(d, n, x); log(`${cn(x)} hace ${n} de daño a ${pn(d)}.`); }
+  else if (x.atk != null && /^pw/.test(String(x.atk))) { const pw = G.cards[+String(x.atk).slice(2)]; if (pw && pw.zone === 'bf') dealDamage(pw, n, x); }
+});
+// «each player may put two +1/+1 counters on a creature they control»
+l49Ch('l49EachTwo', o => o.goad ? 'Cada jugador puede poner dos contadores +1/+1 en una criatura suya; esas criaturas quedan provocadas' : 'Cada jugador puede poner dos contadores +1/+1 en una criatura suya; si lo hace, sus criaturas no pueden atacarte hasta tu próximo turno', function* (s, op, ctx) {
+  const x = ctx.src && G.cards[ctx.src.id]; const name = x ? D(x).name : 'Efecto';
+  for (const o of apnapOrder(aliveSeats())) {
+    const list = permsOf(o).filter(isCreature); if (!list.length) continue;
+    const bad = !op.goad && o !== s && permsOf(o).some(c => isCreature(c) && P(c) >= 2) && G.p[s].life <= G.p[o].life + 10;
+    const c = yield { t: 'pick', o, list, may: true, title: `${name}: elige una criatura tuya para ponerle dos contadores +1/+1${op.goad ? ' (quedará provocada)' : ' (si lo haces, no podrás atacar a ' + G.p[s].name + ')'}`, ai: l => (op.goad ? (o === s ? null : bestBy(l, y => -value(y) + Math.random() * 0.01)) : bad ? null : bestBy(l, y => value(y))) };
+    if (!c || c.zone !== 'bf') continue;
+    addCounters(c, 2, 'p1', true); log(`${cn(c)} recibe dos contadores +1/+1 (${esc(name)}).`);
+    if (op.goad) { if (o !== s) { c.goad = { by: s }; log(`${cn(c)} queda provocada.`); } }
+    else if (o !== s) { (G.p[o].l49NoAtk ||= {})[s] = G.turnsTaken; log(`Las criaturas de ${pn(o)} no pueden atacar a ${pn(s)} hasta su próximo turno.`); }
+  }
+}, s => aliveSeats().filter(o => permsOf(o).some(isCreature)));
+// Orzhov Advokist: the players who took the counters can't attack its controller until that player's next turn
+{ const _ef49 = ewForbidden; ewForbidden = function (s, to, c) { const r = _ef49.apply(this, arguments); if (r) return r; try { const q = G && G.p[s] && G.p[s].l49NoAtk; const t = l49Pl(to); if (q && t != null && q[t] != null && !(G.active === t && G.turnsTaken > q[t])) return 'Orzhov Advokist'; } catch (e) { console.error(e); } return null; }; }
+l49Ch('l49Dune', 'Eliges hasta una criatura y destruyes las demás', function* (s, op) {
+  const list = permsAll().filter(isCreature); if (!list.length) return;
+  const keep = yield { t: 'pick', o: s, list, may: true, title: 'Duneblast: elige la criatura que se salva (o cancela para no salvar ninguna)', ai: l => bestBy(l.filter(c => c.ctl === s), value) || null };
+  const all = permsAll().filter(c => isCreature(c) && c !== keep); for (const c of all) destroy(c);
+  log(`Se destruyen ${all.length} criatura${all.length === 1 ? '' : 's'}${keep ? `; se salva ${cn(keep)}` : ''}.`);
+});
+l49Ch('l49Wits', 'Puedes robar tantas cartas como su fuerza; si lo haces, descarta dos', function* (s, op, ctx) {
+  const x = ctx.src && G.cards[ctx.src.id]; const n = x ? Math.max(0, x.zone === 'bf' ? P(x) : +(D(x).power || 0)) : 0; if (!n) return;
+  const k = yield { t: 'ask', o: s, title: `${x ? D(x).name : 'Champion of Wits'}: ¿robas ${n} carta${n === 1 ? '' : 's'} y luego descartas dos?`, labels: ['Sí', 'No'], ai: () => (n >= 2 || G.p[s].hand.length >= 2 ? 0 : 1) };
+  if (k !== 0) return; drawCards(s, n); log(`${pn(s)} roba ${n} carta${n === 1 ? '' : 's'}.`);
+  const picks = yield* chDiscPhase(s, [s], 2, x ? D(x).name : 'Champion of Wits'); chDiscDo(s, picks, x ? D(x).name : 'Champion of Wits');
+});
+l49Ch('l49Sandstone', 'Elige un oponente; si tiene más cartas en la mano que tú, robas la diferencia', function* (s) {
+  const opps = oppsOf(s).filter(alive); if (!opps.length) return;
+  const i = opps.length === 1 ? 0 : yield { t: 'ask', o: s, title: 'Sandstone Oracle: elige un oponente', labels: opps.map(o => `${G.p[o].name} (${G.p[o].hand.length} cartas)`), ai: () => opps.indexOf(bestBy(opps, o => G.p[o].hand.length)) };
+  const o = opps[i] != null ? opps[i] : opps[0]; const d = G.p[o].hand.length - G.p[s].hand.length;
+  log(`${pn(s)} elige a ${pn(o)}.`); if (d > 0) { drawCards(s, d); log(`${pn(s)} roba ${d} carta${d === 1 ? '' : 's'}.`); }
+});
+l49Ch('l49TopLand', 'Mira la carta de arriba; si es tierra, puedes ponerla en el campo girada', function* (s, op, ctx) {
+  const id = G.p[s].lib[0]; const c = id != null && G.cards[id]; if (!c) return;
+  if (!isLand(c)) { if (!isBotSeat(s)) log(`Miras la carta de arriba de tu biblioteca: ${cn(c)}.`); return; }
+  const k = yield { t: 'ask', o: s, title: `La carta de arriba es ${D(c).name}: ¿la pones en el campo girada?`, labels: ['Sí', 'No'], ai: () => 0 };
+  if (k !== 0) return; moveCard(c, 'bf', { ctl: s, tapped: true }); c.tapped = true; log(`${pn(s)} pone ${cn(c)} en el campo girada.`);
+});
+l49Ch('l49Duel', 'Puedes hacer que una criatura atacante gane dañar dos veces', function* (s) {
+  const list = permsAll().filter(c => isCreature(c) && c.atk != null && c.zone === 'bf'); if (!list.length) return;
+  const c = yield { t: 'pick', o: s, list, may: true, title: "Duelist's Heritage: elige una criatura atacante (gana dañar dos veces)", ai: l => bestBy(l.filter(y => y.ctl === s && !hasKw(y, 'double strike')), y => P(y)) || null };
+  if (!c || c.zone !== 'bf') return; (c.tkw ||= []).push('double strike'); log(`${cn(c)} gana dañar dos veces hasta el final del turno.`);
+});
+l49Ch('l49Fertilid', 'El jugador objetivo busca una tierra básica y la pone en el campo girada', function* (s) {
+  const seats = [s, ...oppsOf(s).filter(alive)];
+  const i = yield { t: 'ask', o: s, title: 'Fertilid: ¿qué jugador busca una tierra básica?', labels: seats.map(q => G.p[q].name + (q === s ? ' (tú)' : '')), ai: () => 0 };
+  const p = seats[i] != null ? seats[i] : s; runOpsAI(parseEffects('search your library for a basic land card, put it onto the battlefield tapped, then shuffle'), { seat: p, src: null });
+});
+
+/* ---------- simple ops ---------- */
+l49Simple('l49Oracle', 'Revelar la carta de arriba: si es tierra, al campo; si no, a la mano', (op, ctx) => {
+  const s = ctx.seat; const id = G.p[s].lib[0]; const c = id != null && G.cards[id]; if (!c) return;
+  if (isLand(c)) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} revela ${cn(c)} y la pone en el campo.`); } else { G.p[s].lib.shift(); c.zone = 'hand'; G.p[s].hand.push(c.id); log(`${pn(s)} revela ${cn(c)} y la pone en su mano.`); }
+});
+l49Simple('l49Herd', 'Crear X Pegasos 1/1 voladores (X = tus vidas)', (op, ctx) => { const n = Math.max(0, G.p[ctx.seat].life); if (n) { l49MakeTok(ctx.seat, 'create a 1/1 white pegasus creature token with flying', ctx.src, Math.min(n, 200)); log(`${pn(ctx.seat)} crea ${n} Pegasos 1/1 voladores.`); } });
+l49Simple('l49Gaze', 'Destruir cada permanente que no sea tierra con valor de maná X o menos', (op, ctx) => { const X = l49X(ctx); const l = permsAll().filter(c => !isLand(c) && (D(c).cmc || 0) <= X); l.forEach(destroy); log(`Se destruyen los permanentes que no son tierra de valor de maná ${X} o menos (${l.length}).`); });
+l49Simple('l49Terrain', 'Daño a cada oponente igual a sus tierras', (op, ctx) => { for (const o of oppsOf(ctx.seat).filter(alive)) { const n = permsOf(o).filter(isLand).length; if (n) { damagePlayer(o, n, ctx.src); log(`${pn(o)} recibe ${n} de daño (${n} tierras).`); } } });
+l49Simple('l49Third', 'Cada jugador pierde un tercio de sus vidas, redondeando hacia arriba', (op, ctx) => { for (const o of aliveSeats()) { const n = Math.ceil(Math.max(0, G.p[o].life) / 3); if (n) { loseLife(o, n); log(`${pn(o)} pierde ${n} vidas.`); } } });
+l49Simple('l49Vaults', 'Devolver todas las cartas de artefacto y encantamiento de todos los cementerios al campo', (op, ctx) => { let n = 0; for (const o of [0, 1, 2, 3]) for (const id of G.p[o].gy.slice()) { const c = G.cards[id]; if (c && c.zone === 'gy' && (isType(c, 'artifact') || isType(c, 'enchantment')) && !/\b(instant|sorcery)\b/i.test(D(c).type_line || '')) { moveCard(c, 'bf', { ctl: c.owner }); n++; } } log(`Vuelven al campo ${n} artefactos y encantamientos.`); });
+l49Simple('l49SameName', 'Devolver también los demás permanentes con el mismo nombre', (op, ctx) => { const t = l31Last(ctx); if (!t) return; const nm = D(t).name; const l = permsAll().filter(c => c !== t && D(c).name === nm); for (const c of l) moveCard(c, 'hand'); if (l.length) log(`Vuelven también a la mano ${l.length} permanentes llamados ${esc(nm)}.`); });
+l49Simple('l49RandIS', 'Devolver un instantáneo o conjuro al azar de tu cementerio a tu mano', (op, ctx) => { const s = ctx.seat; const l = G.p[s].gy.map(id => G.cards[id]).filter(c => c && /\b(instant|sorcery)\b/i.test(D(c).type_line || '')); if (!l.length) return; const c = l[rnd(l.length)]; moveCard(c, 'hand'); log(`${pn(s)} devuelve ${cn(c)} a su mano al azar.`); });
+l49Simple('l49DblCtr', 'Duplicar los contadores +1/+1 de cada criatura que controlas', (op, ctx) => { for (const c of permsOf(ctx.seat).filter(isCreature)) { const n = c.cnt.p1 || 0; if (n > 0) addCounters(c, n, 'p1', true); } log(`${pn(ctx.seat)} duplica los contadores +1/+1 de sus criaturas.`); });
+l49Simple('l49Martial', 'Cada otra criatura que ataca a uno de tus oponentes obtiene +1/+1', (op, ctx) => { const s = ctx.seat; const ench = op.id != null ? G.cards[op.id] : null; let n = 0; for (const c of permsAll()) { if (!isCreature(c) || c === ench || c.atk == null) continue; const d = l49Pl(c.atk); const pw = d == null && /^pw/.test(String(c.atk)) ? G.cards[+String(c.atk).slice(2)] : null; const def = d != null ? d : pw ? pw.ctl : null; if (def == null || def === s) continue; c.tp = (c.tp || 0) + 1; c.tt = (c.tt || 0) + 1; n++; } if (n) log(`${n} criatura${n === 1 ? '' : 's'} atacante${n === 1 ? '' : 's'} obtiene${n === 1 ? '' : 'n'} +1/+1.`); });
+l49Simple('l49Spite', 'Hace 1 de daño al jugador que roba', (op, ctx) => { if (op.s != null && alive(op.s)) damagePlayer(op.s, op.n || 1, ctx.src); });
+l49Simple('l49Page', 'Poner un contador de página', (op, ctx) => { const x = ctx.src && G.cards[ctx.src.id]; if (x && x.zone === 'bf') { addCounters(x, 1, 'page', true); log(`${cn(x)} recibe un contador de página.`); } });
+l49Simple('l49Spider', 'Crear una Araña 1/2 con alcance', (op, ctx) => l49MakeTok(ctx.seat, 'create a 1/2 green spider creature token with reach', ctx.src));
+l49Simple('l49Ancestor', 'Hace 1 de daño a su controlador', (op, ctx) => { const c = G.cards[op.id]; if (c && alive(c.ctl)) { damagePlayer(c.ctl, 1, ctx.src); log(`${cn(ctx.src)} hace 1 de daño a ${pn(c.ctl)}.`); } });
+l49Simple('l49Forsaken', 'Su controlador gana 1 vida', (op, ctx) => { if (op.s != null && alive(op.s)) { gainLife(op.s, 1); log(`${pn(op.s)} gana 1 vida.`); } });
+l49Simple('l49Predation', 'Poner un contador +1/+1 en la criatura atacante', (op, ctx) => { const c = G.cards[op.id]; if (c && c.zone === 'bf') { addCounters(c, 1, 'p1', true); log(`${cn(c)} recibe un contador +1/+1.`); } });
+
+/* ---------- whole sentences ---------- */
+Object.assign(L31_TWO, {
+  'exile target artifact or enchantment. if you cast this spell during your main phase, you may exile up to one other target artifact or enchantment': () => { const q = cdCond('you cast this spell during your main phase'); const a = parseEffects('exile target artifact or enchantment'), b = parseEffects('exile up to one other target artifact or enchantment'); return q && a.length && b.length ? [...a, ...b.map(o => Object.assign({}, o, { cnd: q }))] : null; },
+  'create a 0/1 red kobold creature token named kobolds of ~': () => parseEffects('create a 0/1 red kobold creature token').map(o => Object.assign({}, o, { name: 'Kobolds of Kher Keep' })),
+  '~ deals x damage to each creature without flying and each planeswalker': () => { const a = parseEffects('~ deals x damage to each creature without flying'), b = parseEffects('~ deals x damage to each planeswalker'); return a.length && b.length ? [...a, ...b] : null; },
+  "reveal the top card of your library. if it's a land card, put it onto the battlefield. otherwise, put that card into your hand": [{ k: 'l49Oracle' }],
+  'you may destroy another target creature. if a creature is destroyed this way, you gain life equal to its toughness': () => parseEffects('destroy another target creature. you gain life equal to its toughness'),
+  'create x 1/1 white pegasus creature tokens with flying, where x is your life total': [{ k: 'l49Herd' }],
+  'destroy each nonland permanent with mana value x or less': [{ k: 'l49Gaze' }],
+  '~ deals damage to each opponent equal to the number of lands that player controls': [{ k: 'l49Terrain' }],
+  'each player loses a third of their life, rounded up': [{ k: 'l49Third' }],
+  "return all artifact and enchantment cards from all graveyards to the battlefield under their owners' control": [{ k: 'l49Vaults' }],
+  'choose up to one creature. destroy the rest': [{ k: 'l49Dune' }],
+  "return target nonland permanent and all other permanents with the same name as that permanent to their owners' hands": () => { const a = parseEffects("return target nonland permanent to its owner's hand"); return a.length ? [...a, { k: 'l49SameName' }] : null; },
+  'return an instant or sorcery card at random from your graveyard to your hand': [{ k: 'l49RandIS' }],
+  'double the number of +1/+1 counters on each creature you control': [{ k: 'l49DblCtr' }],
+  'put x -1/-1 counters on each creature. shuffle ~ into its owner\'s library': () => parseEffects('put x -1/-1 counters on each creature'),
+  'you may draw cards equal to its power. if you do, discard two cards': [{ k: 'l49Wits' }],
+  'choose an opponent. if that player has more cards in hand than you, draw cards equal to the difference': [{ k: 'l49Sandstone' }],
+  "look at the top card of your library. if it's a land card, you may put it onto the battlefield tapped": [{ k: 'l49TopLand' }],
+  'you may have target attacking creature gain double strike until end of turn': [{ k: 'l49Duel' }],
+  'you may tap x untapped myr you control. if you do, ~ gets +x/+0 until end of turn and deals x damage to the player or planeswalker it\'s attacking': [{ k: 'l49Myr' }],
+  'each player may put two +1/+1 counters on a creature they control. goad each creature that had counters put on it this way': [{ k: 'l49EachTwo', goad: true }],
+  'each player may put two +1/+1 counters on a creature they control. if a player does, creatures that player controls can\'t attack you or planeswalkers you control until your next turn': [{ k: 'l49EachTwo', goad: false }],
+  'target player searches their library for a basic land card, puts it onto the battlefield tapped, then shuffles': [{ k: 'l49Fertilid' }],
+  'each other creature that\'s attacking one of your opponents gets +1/+1 until end of turn': [{ k: 'l49Martial' }]
+});
+// «he / she was kicked» is the same condition as «it was kicked»
+{ const _pe49 = parseEffects; parseEffects = function (s) { if (typeof s === 'string' && /^if (?:he|she) was kicked, /.test(s)) return _pe49.call(this, s.replace(/^if (?:he|she) was kicked, /, 'if it was kicked, ')); return _pe49.apply(this, arguments); }; }
+// conditions
+L31_C.splice(L31_C.length - 1, 0,
+  [/^you cast this spell during your main phase$/, (m, s) => G.active === s && (G.phase === 'main' || G.phase === 'post')],
+  [/^you control your commander$/, (m, s) => permsOf(s).some(x => x.isCmd && x.owner === s)]);
+
+/* ---------- lines ---------- */
+function l49Line(a, l) {
+  const t = l29T(l); let m;
+  if ((m = t.match(/^~ enters tapped\. as it enters, choose a color other than (white|blue|black|red|green)$/))) { a.entersTapped = true; return l31Flag(a, 'l49Thrive', L49_CW[m[1]]); }
+  // curses
+  if ((m = t.match(/^whenever enchanted player is attacked, (create a gold token|create a 2\/2 black zombie creature token|you draw a card)\. each opponent attacking that player does the same$/)) || (m = t.match(/^whenever enchanted player is attacked, (untap all nonland permanents you control)\. each opponent attacking that player untaps all nonland permanents they control$/))) {
+    const kind = /gold/.test(m[1]) ? 'gold' : /zombie/.test(m[1]) ? 'zombie' : /draw/.test(m[1]) ? 'draw' : 'untap';
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const pl = l49CursePl(x); if (pl == null || l49Pl(info.def) !== pl || !x26ActOnce(x, 'cu' + (G.combatId || 0))) return; trigger(x, [{ k: 'l49Curse', kind, atk: info.ctl }]); } });
+  }
+  if ((m = t.match(/^whenever a player attacks enchanted player with one or more creatures, that attacking player may (create a tapped 2\/2 black zombie creature token|discard a card\. if the player does, they draw a card)$/))) {
+    const kind = /zombie/.test(m[1]) ? 'shallow' : 'chaos';
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const pl = l49CursePl(x); if (pl == null || l49Pl(info.def) !== pl || !x26ActOnce(x, 'cu' + (G.combatId || 0))) return; trigger(x, [{ k: 'l49Curse', kind, atk: info.ctl }]); } });
+  }
+  if (/^whenever a creature attacks enchanted player, its controller gains 1 life$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const pl = l49CursePl(x); if (pl == null || l49Pl(info.def) !== pl) return; trigger(x, [{ k: 'l49Forsaken', s: info.ctl }]); } });
+  if (/^whenever a creature attacks enchanted player, put a \+1\/\+1 counter on it$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const pl = l49CursePl(x); if (pl == null || l49Pl(info.def) !== pl || !info.c) return; trigger(x, [{ k: 'l49Predation', id: info.c.id }]); } });
+  // Fertile Ground
+  if (/^whenever enchanted land is tapped for mana, its controller adds an additional one mana of any color$/.test(t)) return l31Flag(a, 'l49Fertile', true);
+  // Arasta of the Endless Web
+  if (/^whenever an opponent casts an instant or sorcery spell, create a 1\/2 green spider creature token with reach$/.test(t))
+    return x26Trig(a, { ev: 'cast', who: 'opp', run: (x, info) => { const c = info.c; if (!c || !/\b(instant|sorcery)\b/i.test(D(c).type_line || '')) return; trigger(x, [{ k: 'l49Spider' }]); } });
+  // Martial Impetus (the trigger of the enchanted creature)
+  if (/^whenever enchanted creature attacks, each other creature that's attacking one of your opponents gets \+1\/\+1 until end of turn$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { if (!info.c || x.att !== info.c.id) return; trigger(x, [{ k: 'l49Martial', id: info.c.id }]); } });
+  // Duelist's Heritage
+  if (/^whenever one or more creatures attack, you may have target attacking creature gain double strike until end of turn$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { if (!x26ActOnce(x, 'duel' + (G.combatId || 0))) return; trigger(x, [{ k: 'l49Duel' }]); } });
+  // Tome of Legends
+  if (/^whenever your commander enters or attacks, put a page counter on ~$/.test(t)) {
+    x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { const c = info.c; if (!c || !c.isCmd || c.owner !== x.ctl || c === x) return; trigger(x, [{ k: 'l49Page' }]); } });
+    return x26Trig(a, { ev: 'attack', who: 'you', run: (x, info) => { const c = info.c; if (!c || !c.isCmd || c.owner !== x.ctl) return; trigger(x, [{ k: 'l49Page' }]); } });
+  }
+  // Vengeful Ancestor
+  if (/^whenever a goaded creature attacks, it deals 1 damage to its controller$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const c = info.c; if (!c || !(c.goad && alive(c.goad.by))) return; trigger(x, [{ k: 'l49Ancestor', id: c.id }]); } });
+  // Spiteful Visions
+  if (/^whenever a player draws a card, ~ deals 1 damage to that player$/.test(t)) return l31Flag(a, 'l49Spite', true);
+  // Rites of Flourishing
+  if (/^each player may play an additional land on each of their turns$/.test(t)) return l31Flag(a, 'l49Rites', true);
+  // Commander's Insignia
+  if (/^creatures you control get \+1\/\+1 for each time you've cast your commander from the command zone this game$/.test(t)) return l31Flag(a, 'l49Insignia', true);
+  return false;
+}
+{ const _el49 = eoeLine; eoeLine = function (a, l, PE) { try { if (l49Line(a, l)) return true; } catch (e) { console.error('l49Line', l, e); } return _el49.apply(this, arguments); }; }
+
+/* ---------- static effects ---------- */
+{ const _bm49 = bonusMana; bonusMana = function (c, s) { const out = _bm49.apply(this, arguments); try { if (G && c && isLand(c)) for (const x of permsAll()) if (x.att === c.id && AB(x).l49Fertile) out.push(L49_COLS.slice()); } catch (e) { console.error(e); } return out; }; }
+{ const _ll49 = landLimit; landLimit = function (s) { let n = _ll49.apply(this, arguments); try { if (G) n += permsAll().filter(x => AB(x).l49Rites).length; } catch (e) { console.error(e); } return n; }; }
+{ const _af49 = anthemFor; anthemFor = function (c) {
+  const r = _af49.apply(this, arguments);
+  try { if (G && c && c.zone === 'bf' && isCreature(c)) { const k = permsOf(c.ctl).filter(x => AB(x).l49Insignia).length; if (k) { const n = Object.values(G.p[c.ctl].cmdCasts || {}).reduce((q, v) => q + (v || 0), 0) * k; if (n) return [(r[0] || 0) + n, (r[1] || 0) + n]; } } } catch (e) { console.error(e); }
+  return r;
+}; }
+{ const _dc49 = drawCards; drawCards = function (s, n = 1, silent) {
+  const before = G && G.p[s] ? G.p[s].hand.length : 0; const r = _dc49.apply(this, arguments);
+  l49Ok(() => { if (!G || !G.p[s]) return; const got = G.p[s].hand.length - before; if (got > 0) for (const x of permsAll()) if (AB(x).l49Spite) trigger(x, [{ k: 'l49Spite', s, n: got }]); });
+  return r;
+}; }
+
+/* ---------- Aether Gale, Bloodthirsty Blade, counters of any kind as a cost (Hoofprints of the Stag) ---------- */
+l49Ch('l49Gale', 'Devolver seis permanentes objetivo que no sean tierra a la mano de sus dueños', function* (s) {
+  const list = permsAll().filter(c => !isLand(c) && !l27Hexp(c, s)); if (!list.length) return;
+  const n = Math.min(6, list.length);
+  const got = list.length <= n ? list : yield { t: 'pickN', o: s, list, n, title: 'Aether Gale: elige seis permanentes que no sean tierra', ai: l => l.slice().sort((a, b) => ((b.ctl !== s ? 100 : 0) + (b.ctl !== s ? value(b) : -value(b))) - ((a.ctl !== s ? 100 : 0) + (a.ctl !== s ? value(a) : -value(a)))).slice(0, n) };
+  for (const c of got) if (c && c.zone === 'bf') moveCard(c, 'hand');
+  log(`Aether Gale devuelve ${got.length} permanente${got.length === 1 ? '' : 's'} a la mano: ${got.map(cn).join(', ')}.`);
+});
+l49Ch('l49BladeMove', 'Anexarlo a una criatura objetivo que controle un oponente', function* (s, op, ctx) {
+  const x = ctx.src && G.cards[ctx.src.id]; if (!x || x.zone !== 'bf') return;
+  const list = permsAll().filter(c => isCreature(c) && c.ctl !== s && !l27Hexp(c, s)); if (!list.length) return;
+  const t = yield { t: 'pick', o: s, list, title: `${D(x).name}: elige la criatura de un oponente a la que se anexa`, ai: l => bestBy(l, c => P(c) + (hasKw(c, 'trample') ? 2 : 0) + Math.random() * 0.01) };
+  if (!t || t.zone !== 'bf') return; attachTo(x, t); log(`${cn(x)} se anexa a ${cn(t)}.`);
+});
+Object.assign(L31_TWO, {
+  "return six target nonland permanents to their owners' hands": [{ k: 'l49Gale' }],
+  'attach ~ to target creature an opponent controls': [{ k: 'l49BladeMove' }]
+});
+X26_COST.unshift([/^remove (four|five|six|seven|eight|nine|ten) ([a-z]+) counters from ~$/, m => ({ k: 'rmKind', n: x26N(m[1]), kind: m[2] })]);
 </script>
 
 <script src="/config.js"></script>
