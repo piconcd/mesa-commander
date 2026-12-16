@@ -27527,6 +27527,237 @@ async function l44ScarabRun(ctx, pr) {
   log(`${pn(s)} exilia ${cn(c)} y crea una ficha copia suya que es un Zombi negro 4/4.`, 'good');
 }
 L31_TWO['exile target creature card from a graveyard. create a token that\'s a copy of it, except it\'s a 4/4 black zombie'] = [{ k: 'l44ScarabAct' }];
+/* =====================================================================
+   Tanda 46: the third batch of cards of the «CDH» decks.
+   Damage that is doubled or prevented (Twinflame Tyrant, Gisela, Temple Altisaur) and life loss that is doubled (Bloodletter of Aclazotz),
+   applied before the damage is dealt so that lifelink, commander damage and «that much damage» triggers see the real amount.
+   Also Mauhúr, Delney, Rith, The Skullspore Nexus, Hunting Velociraptor (prowl), Sephara (alternative cost), Torrential Gearhulk,
+   Ashling (magecraft) and Electro (leaving the battlefield).
+   ===================================================================== */
+const l46Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 46', e); return undefined; } };
+const l46Flyers = (s, not) => permsOf(s).filter(x => x !== not && isCreature(x) && !x.tapped && hasKw(x, 'flying'));
+
+/* ---------- lines ---------- */
+function l46Line(a, l) {
+  const t = l29T(l);
+  if (/^if a source you control would deal damage to an opponent or a permanent an opponent controls, it deals double that damage instead$/.test(t)) return l31Flag(a, 'l46Twin', true);
+  if (/^if a source would deal damage to an opponent or a permanent an opponent controls, that source deals double that damage to that player or permanent instead$/.test(t)) return l31Flag(a, 'l46GiselaX2', true);
+  if (/^if a source would deal damage to you or a permanent you control, prevent half that damage, rounded up$/.test(t)) return l31Flag(a, 'l46GiselaHalf', true);
+  if (/^if a source would deal damage to another dinosaur you control, prevent all but 1 of that damage$/.test(t)) return l31Flag(a, 'l46Altisaur', true);
+  if (/^if an opponent would lose life during your turn, they lose twice that much life instead$/.test(t)) return l31Flag(a, 'l46Bloodletter', true);
+  if (/^if one or more \+1\/\+1 counters would be put on an army, goblin, or orc you control, that many plus one \+1\/\+1 counters are put on it instead$/.test(t)) return l31Flag(a, 'l46Mauhur', true);
+  if (/^creatures you control with power 2 or less can't be blocked by creatures with power 3 or greater$/.test(t)) return l31Flag(a, 'l46DelneyBlk', true);
+  if (/^if a triggered ability of a creature you control with power 2 or less triggers, that ability triggers an additional time$/.test(t)) return l31Flag(a, 'l46DelneyTrig', true);
+  if (/^at the beginning of your end step, if a creature or planeswalker an opponent controlled was dealt excess damage this turn, create a 4\/4 red dragon creature token with flying$/.test(t)) return l31Flag(a, 'l46Rith', true);
+  if (/^whenever one or more nontoken creatures you control die, create a green fungus dinosaur creature token with base power and toughness each equal to the total power of those creatures$/.test(t))
+    return x26Trig(a, { ev: 'dies', who: 'you', run: (x, info) => { const c = info.c; if (!c || c.token || c.id === x.id || !(info.wasCre != null ? info.wasCre : isCreatureCard(c))) return; const p = Math.max(0, c.l46LastP != null ? c.l46LastP : (parseInt(D(c).power, 10) || 0)); x.l46Sum = (x.l46Sum || 0) + p; if (x.l46Pend) return; x.l46Pend = true; setTimeout0(() => l46Ok(() => { const n = x.l46Sum || 0; x.l46Sum = 0; x.l46Pend = false; const tk = makeToken(x.ctl, { name: 'Fungus Dinosaur', p: n, t: n, colors: ['G'], kws: [] }); log(`${cn(x)}: ${pn(x.ctl)} crea una ficha ${n}/${n} Hongo Dinosaurio.`); return tk; })); } });
+  if (t === "you don't lose unspent red mana as steps and phases end") return l31Flag(a, 'l46KeepRed', true);
+  if (/^if you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(t)) return l31Flag(a, 'l46Veyran', true);
+  if (/^if a creature attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(t)) return l31Flag(a, 'l46Isshin', true);
+  if (/^dinosaur spells you cast have prowl \{2\}\{r\}$/.test(t)) return l31Flag(a, 'l46Prowl', true);
+  if (/^you may pay \{w\} and tap four untapped creatures you control with flying rather than pay this spell's mana cost$/.test(t)) return l31Flag(a, 'l46Seph', true);
+  return false;
+}
+{ const _el46 = eoeLine; eoeLine = function (a, l, PE) { try { if (l46Line(a, l)) return true; } catch (e) { console.error('l46Line', l, e); } return _el46.apply(this, arguments); }; }
+
+/* ---------- damage: doubled or prevented before it is dealt ---------- */
+// s2 is the player who is dealt the damage or who controls the permanent; card is the permanent (null for a player)
+function l46DmgMod(src, s2, n, card) {
+  if (!G || !(n > 0) || s2 == null || !G.p[s2]) return n;
+  const sc = src && src.ctl != null ? src.ctl : null;
+  let x2 = 0, half = 0;
+  if (sc != null && sc !== s2 && oppsOf(sc).includes(s2)) x2 += permsOf(sc).filter(y => AB(y).l46Twin).length;
+  for (const y of permsAll()) if (AB(y).l46GiselaX2 && y.ctl !== s2 && oppsOf(y.ctl).includes(s2)) x2++;
+  half = permsOf(s2).filter(y => AB(y).l46GiselaHalf).length;
+  const dbl = v => { for (let i = 0; i < x2; i++) v *= 2; return v; }, hlf = v => { for (let i = 0; i < half; i++) v = Math.floor(v / 2); return v; };
+  // the player who is dealt the damage orders the effects: the smaller result
+  let r = half ? Math.min(dbl(hlf(n)), hlf(dbl(n))) : dbl(n);
+  if (card && card.zone === 'bf' && isCreature(card) && l42Typ(card, 'dinosaur') && permsOf(card.ctl).some(y => y !== card && AB(y).l46Altisaur)) r = Math.min(r, 1);
+  return r;
+}
+// Rith: excess damage to a creature or planeswalker of an opponent
+function l46Excess(c, n, src) {
+  if (!c || c.zone !== 'bf' || !(n > 0)) return;
+  const rem = isPW(c) && !isCreature(c) ? (c.cnt.loy || 0) : Math.max(0, T(c) - (c.dmg || 0));
+  const lethal = src && hasKw(src, 'deathtouch') && isCreature(c) ? Math.min(rem, 1) : rem;
+  if (n > lethal) (G.l46Ex ||= []).push({ t: G.turnsTaken, ctl: c.ctl });
+}
+{ const _dd46 = dealDamage; dealDamage = function (c, n, src) {
+  const n2 = l46Ok(() => l46DmgMod(src, c && c.ctl, n, c)); const v = n2 == null ? n : n2;
+  if (v !== n && v >= 0) l46Ok(() => log(`El daño a ${cn(c)} pasa de ${n} a ${v}.`));
+  l46Ok(() => l46Excess(c, v, src));
+  if (!(v > 0)) return;
+  return _dd46.call(this, c, v, src);
+}; }
+{ const _dp46 = damagePlayer; damagePlayer = function (s, n, src) {
+  const k = G && G.l46Skip; if (G) G.l46Skip = null;
+  if (k && k.src === src && k.pl === s) return _dp46.apply(this, arguments);
+  const n2 = l46Ok(() => l46DmgMod(src, s, n, null)); const v = n2 == null ? n : n2;
+  if (v !== n) l46Ok(() => log(`El daño a ${pn(s)} pasa de ${n} a ${v}.`));
+  if (!(v > 0)) return;
+  return _dp46.call(this, s, v, src);
+}; }
+// combat damage to a player: the amount is changed before the engine counts it (commander damage, lifelink, triggers)
+{ const _ch46 = typeof ewCombatHit === 'function' ? ewCombatHit : null; ewCombatHit = function (x) {
+  l46Ok(() => { if (!G || !x || x.pl == null || !(x.n > 0)) return; const v = l46DmgMod(x.src, x.pl, x.n, null); if (v !== x.n) { log(`El daño de combate de ${cn(x.src)} a ${pn(x.pl)} pasa de ${x.n} a ${v}.`); x.n = v; } G.l46Skip = { src: x.src, pl: x.pl }; });
+  return _ch46 ? _ch46.apply(this, arguments) : undefined;
+}; }
+// Bloodletter of Aclazotz: life loss (damage included) of its opponents during its controller's turn
+{ const _ll46 = loseLife; loseLife = function (s, n) {
+  try { if (G && n > 0 && G.p[s] && G.active !== s) { const k = permsOf(G.active).filter(y => AB(y).l46Bloodletter).length; if (k && oppsOf(G.active).includes(s)) { const v = n * Math.pow(2, k); log(`${pn(s)} pierde el doble de vidas (${v} en vez de ${n}).`, 'bad'); n = v; } } } catch (e) { console.error(e); }
+  return _ll46.call(this, s, n);
+}; }
+
+/* ---------- Ashling and Electro: unspent red mana is kept (the engine only empties the pool between turns; tanda 17 keeps the pool before that) ---------- */
+{ const _kg46 = l17KeepGreen; l17KeepGreen = function (s, before) {
+  const r = _kg46.apply(this, arguments);
+  l46Ok(() => {
+    if (!G.p[s] || !permsOf(s).some(x => AB(x).l46KeepRed) || permsOf(s).some(x => AB(x).l23Ozai)) return;
+    const green = permsOf(s).some(x => AB(x).l17FangornKeep);
+    const keep = (before || []).filter(u => u && (u.cols || []).includes('R') && !(green && u.cols.includes('G'))).map(u => Object.assign({}, u, { cols: ['R'], avCombat: false }));
+    if (!keep.length) return; const p = G.p[s]; p.pool = (p.pool || []).concat(keep); log(`${pn(s)} conserva ${keep.length} de maná rojo.`);
+  });
+  return r;
+}; }
+
+/* ---------- Mauhúr: one more +1/+1 counter ---------- */
+{ const _ac46 = addCounters; addCounters = function (c, n, kind = 'p1', quiet) {
+  try { if (G && c && c.zone === 'bf' && kind === 'p1' && n > 0 && isCreature(c) && ['army', 'goblin', 'orc'].some(t => l42Typ(c, t))) { const k = permsOf(c.ctl).filter(y => AB(y).l46Mauhur).length; if (k) n += k; } } catch (e) { console.error(e); }
+  return _ac46.call(this, c, n, kind, quiet);
+}; }
+
+/* ---------- Delney ---------- */
+{ const _cb46 = canBlock; canBlock = function (b, a) {
+  if (!_cb46.apply(this, arguments)) return false;
+  try { if (a && b && P(a) <= 2 && P(b) >= 3 && permsOf(a.ctl).some(y => AB(y).l46DelneyBlk)) return false; } catch (e) { console.error(e); }
+  return true;
+}; }
+{ const _tm46 = trigMult; trigMult = function (src) {
+  const r = _tm46.apply(this, arguments);
+  try { if (G && src && src.ctl != null && G.p[src.ctl] && src.zone === 'bf' && isCreature(src) && P(src) <= 2) { const k = permsOf(src.ctl).filter(y => AB(y).l46DelneyTrig).length; if (k) return r + k; } } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- moving cards: last power (Skullspore Nexus), Torrential Gearhulk ---------- */
+{ const _mv46 = moveCard; moveCard = function (c, to, opts) {
+  try { if (c && c.zone === 'bf' && to !== 'bf' && isCreature(c)) c.l46LastP = P(c); if (c && c.l46ExGy && to === 'gy' && c.zone === 'stack') { c.l46ExGy = false; log(`${cn(c)} se exilia en vez de ir al cementerio.`); to = 'exile'; arguments[1] = 'exile'; } } catch (e) { console.error(e); }
+  return _mv46.apply(this, arguments);
+}; }
+
+/* ---------- end steps: Rith ---------- */
+{ const _xe46 = xEndStep; xEndStep = function (s) {
+  const r = _xe46.apply(this, arguments);
+  l46Ok(() => {
+    if (!G || G.over) return;
+    const ex = (G.l46Ex || []).filter(e => e.t === G.turnsTaken); G.l46Ex = ex;
+    for (const x of permsOf(s).filter(y => AB(y).l46Rith)) if (ex.some(e => e.ctl !== s && oppsOf(s).includes(e.ctl))) { makeToken(s, { name: 'Dragon', p: 4, t: 4, colors: ['R'], kws: ['flying'] }); log(`${cn(x)}: ${pn(s)} crea una ficha 4/4 Dragón volador.`); }
+  });
+  return r;
+}; }
+
+/* ---------- alternative costs: Hunting Velociraptor (prowl), Sephara ---------- */
+{ const _al46 = l29Alts; l29Alts = function (s, c) {
+  const out = _al46.apply(this, arguments);
+  try {
+    const a = abOf(D(c));
+    if (!a.l29Prowl && /\bcreature\b|\bkindred\b|\btribal\b/i.test(D(c).type_line || '') && l42Typ(c, 'dinosaur') && permsOf(s).some(y => AB(y).l46Prowl) && l29CmbT(s, creTypes(D(c)).map(x => x.toLowerCase())))
+      out.push({ k: 'prowl', label: 'Acechar (prowl)', cost: parseCost('{2}{R}'), kicked: true });
+    if (a.l46Seph && l46Flyers(s, c).length >= 4) out.push({ k: 'seph', label: 'Pagar {W} y girar cuatro criaturas voladoras', cost: Object.assign(parseCost('{W}'), { l46Seph: true }) });
+  } catch (e) { console.error(e); }
+  return out;
+}; }
+// the bots cast Sephara for {W} when they cannot pay its mana cost
+{ const _fc46 = fullCost; fullCost = function (c, s) {
+  const k = _fc46.apply(this, arguments);
+  try { if (G && c && s != null && G.p[s] && isBotSeat(s) && c.zone === 'hand' && abOf(D(c)).l46Seph) { c.l46BotSeph = false; if (l46Flyers(s, c).length >= 4 && !solve(s, k)) { c.l46BotSeph = true; return { generic: 0, pips: [['W']], x: 0 }; } } } catch (e) { console.error(e); }
+  return k;
+}; }
+{ const _cs46 = castSpell; castSpell = async function (s, c, opts) {
+  try {
+    if (G && c && G.p[s] && ((c.l28Alt && c.l28Alt.l46Seph) || (isBotSeat(s) && c.l46BotSeph))) {
+      c.l46BotSeph = false; let l = l46Flyers(s, c); const got = [];
+      if (l.length < 4) { if (!isBotSeat(s)) asSeat(s, () => toast('Necesitas {W} y cuatro criaturas voladoras enderezadas.', true)); return false; }
+      if (!isBotSeat(s) && l.length > 4) { for (let i = 0; i < 4 && l.length; i++) { const y = __R(ME, G, await asSeat(s, () => pickFromList(l, `${D(c).name}: elige la criatura voladora que giras (${i + 1} de 4)`))) || l[0]; got.push(y); l = l.filter(z => z !== y); } }
+      else got.push(...l.sort((p, q) => value(p) - value(q)).slice(0, 4));
+      for (const y of got) y.tapped = true; log(`${pn(s)} gira ${got.map(cn).join(', ')} para lanzar ${cn(c)}.`);
+    }
+  } catch (e) { if (e === ABORT) throw e; console.error(e); }
+  return __R(ME, G, await _cs46.apply(this, arguments));
+}; }
+
+/* ---------- ops ---------- */
+l31Op('l46Gearhulk', 'Puedes lanzar gratis un instantáneo de tu cementerio; después se exilia', function (op, ctx) { const s = ctx.seat; const c = l15FreeBot(s, l41Gy(s).filter(x => /\binstant\b/i.test(D(x).type_line || ''))); if (c) c.l46ExGy = true; },
+  async function (op, pr) { const s = pr.ctx.seat; const l = l41Gy(s).filter(x => /\binstant\b/i.test(D(x).type_line || '')); if (!l.length) return; const c = __R(ME, G, await l15FreeHuman(s, l, pr.title)); if (c) c.l46ExGy = true; });
+l31Op('l46Ashling', 'Descarta una carta y roba una; la segunda vez este turno, 2 de daño a cada oponente y sus criaturas; la tercera, añade {R}{R}{R}{R}', function (op, ctx) { const s = ctx.seat; const d = worstInHand(s); l46AshDo(s, ctx, d); },
+  async function (op, pr) { const s = pr.ctx.seat; const h = l41Hand(s); const d = !h.length ? null : h.length === 1 ? h[0] : (__R(ME, G, await pickFromList(h, `${pr.title}: elige la carta que descartas`)) || h[0]); l46AshDo(s, pr.ctx, d); });
+function l46AshDo(s, ctx, d) {
+  const src = l28Src(ctx); if (d && d.zone === 'hand') { moveCard(d, 'gy'); log(`${pn(s)} descarta ${cn(d)}.`); } drawCards(s, 1);
+  if (!src) return; if (src.l46AshT !== G.turnsTaken) { src.l46AshT = G.turnsTaken; src.l46AshN = 0; } const k = ++src.l46AshN;
+  if (k === 2) { for (const o of oppsOf(s).filter(alive)) { damagePlayer(o, 2, src); for (const c of permsOf(o).filter(isCreature)) dealDamage(c, 2, src); } log(`${cn(src)} hace 2 de daño a cada oponente y a cada criatura suya.`, 'bad'); sba(); }
+  if (k === 3) { l41AddMana(s, 'R', 4); log(`${cn(src)}: ${pn(s)} añade {R}{R}{R}{R}.`); }
+}
+const l46MaxX = s => { let x = 0; for (let k = 1; k <= 30; k++) { if (solve(s, { generic: k, pips: [] })) x = k; else break; } return x; };
+l31Op('l46Electro', 'Puedes pagar {X}: hace X de daño a un jugador', function (op, ctx) { const s = ctx.seat; const X = l46MaxX(s); const o = weakestOpp(s); if (X > 0 && o != null) l46ElectroDo(s, X, o, l28Src(ctx)); },
+  async function (op, pr) { const s = pr.ctx.seat; const mx = l46MaxX(s); if (!mx) { toast('No tienes maná para pagar {X}.'); return; } const X = +(__R(ME, G, await askNumber(`${pr.title}: ¿cuánto pagas por {X}? (0 = nada)`, mx, mx))) || 0; if (!(X > 0)) return; const pl = aliveSeats(); const i = __R(ME, G, await askChoice(`${pr.title}: ¿a qué jugador hace ${X} de daño?`, pl.map(o => G.p[o].name))); if (i == null || pl[+i] == null) return; l46ElectroDo(s, Math.min(X, mx), pl[+i], l28Src(pr.ctx)); });
+function l46ElectroDo(s, X, o, src) { const sol = solve(s, { generic: X, pips: [] }); if (!sol) return; pay(s, sol); damagePlayer(o, X, src); log(`${pn(s)} paga {${X}}: ${src ? cn(src) : 'Electro'} hace ${X} de daño a ${pn(o)}.`, 'bad'); sba(); }
+
+Object.assign(L31_TWO, {
+  'you may cast target instant card from your graveyard without paying its mana cost. if that spell would be put into your graveyard, exile it instead': [{ k: 'l46Gearhulk' }],
+  'discard a card, then draw a card. if this is the second time this ability has resolved this turn, ~ deals 2 damage to each opponent and each creature they control. if it\'s the third time, add {r}{r}{r}{r}': [{ k: 'l46Ashling' }],
+  'you may pay {x}. when you do, he deals x damage to target player': [{ k: 'l46Electro' }],
+  'you may pay {x}. when you do, ~ deals x damage to target player': [{ k: 'l46Electro' }]
+});
+
+/* ---------- Veyran and Isshin: triggers that trigger an additional time ---------- */
+// Veyran: triggers caused by its controller casting or copying an instant or sorcery; Isshin: triggers caused by a creature attacking
+const l46IS = c => !!c && /\b(instant|sorcery)\b/i.test(D(c).type_line || '');
+function l46TrigPlus(src, ops) {
+  if (!G || !src || src.ctl == null || !G.p[src.ctl] || src.zone !== 'bf') return 0;
+  const s = src.ctl, a = AB(src); let k = 0;
+  const vey = permsOf(s).filter(y => AB(y).l46Veyran).length, iss = permsOf(s).filter(y => AB(y).l46Isshin).length;
+  if (vey) {
+    const top = (G.l46Cast || [])[G.l46Cast.length - 1];
+    const byIS = top && top.s === s && top.is;
+    if (ops === a.castSelfIS || (byIS && ((a.castSelfNC || []).some(tr => tr.ops === ops) || ops === a.castAnyIS || ops === a.castNonCre)) || G.l46EvIS === s) k += vey;
+  }
+  if (iss && (ops === a.attack || ops === a.allyAttacks || ops === a.equipAttack || ops === a.youAttack || (a.fxAttackLvl || []).some(tr => tr.ops === ops) || G.l46EvAtk)) k += iss;
+  return k;
+}
+{ const _tg46 = trigger; trigger = function (src, ops, extra) {
+  const prev = G ? G.l46Plus : 0, ev = G ? [G.l46EvIS, G.l46EvAtk] : null;
+  const k = l46Ok(() => l46TrigPlus(src, ops)) || 0;
+  if (G) { G.l46Plus = k; G.l46EvIS = null; G.l46EvAtk = null; }
+  try { return _tg46.apply(this, arguments); } finally { if (G) { G.l46Plus = prev; G.l46EvIS = ev[0]; G.l46EvAtk = ev[1]; } }
+}; }
+{ const _tm46b = trigMult; trigMult = function (src) { const r = _tm46b.apply(this, arguments); return r + ((G && G.l46Plus) || 0); }; }
+{ const _fe46 = fxEv; fxEv = function (ev, info) {
+  if (!G || (ev !== 'attack' && ev !== 'cast')) return _fe46.apply(this, arguments);
+  const prev = [G.l46EvIS, G.l46EvAtk];
+  if (ev === 'attack') G.l46EvAtk = true; else if (info && l46IS(info.c)) G.l46EvIS = info.s;
+  try { return _fe46.apply(this, arguments); } finally { G.l46EvIS = prev[0]; G.l46EvAtk = prev[1]; }
+}; }
+{ const _cs46b = castSpell; castSpell = async function (s, c, opts) {
+  const st = G ? (G.l46Cast ||= []) : null; const me = { s, is: l46IS(c) }; if (st) st.push(me);
+  try { return __R(ME, G, await _cs46b.apply(this, arguments)); } finally { if (st) { const i = st.lastIndexOf(me); if (i >= 0) st.splice(i, 1); } }
+}; }
+{ const _cc46 = castCopy; castCopy = async function (s, card) {
+  const st = G ? (G.l46Cast ||= []) : null; const me = { s, is: l46IS(card) }; if (st) st.push(me);
+  try { return __R(ME, G, await _cc46.apply(this, arguments)); } finally { if (st) { const i = st.lastIndexOf(me); if (i >= 0) st.splice(i, 1); } }
+}; }
+
+/* ---------- Serra the Benevolent: the emblem ---------- */
+l31Op('l46SerraEmb', 'Emblema: si controlas una criatura, el daño no puede dejar tu vida por debajo de 1', function (op, ctx) { G.p[ctx.seat].l46Serra = true; log(`${pn(ctx.seat)} obtiene el emblema de Serra the Benevolent.`); });
+{ const _dp46b = damagePlayer; damagePlayer = function (s, n, src) {
+  const r = _dp46b.apply(this, arguments);
+  l46Ok(() => { const p = G && G.p[s]; if (p && p.l46Serra && !p.dead && p.life < 1 && permsOf(s).some(isCreature)) { p.life = 1; log(`El emblema de Serra deja a ${pn(s)} con 1 vida.`); } });
+  return r;
+}; }
+Object.assign(L31_TWO, {
+  'you get an emblem with "if you control a creature, damage that would reduce your life total to less than 1 reduces it to 1 instead."': [{ k: 'l46SerraEmb' }],
+  'you get an emblem with "if you control a creature, damage that would reduce your life total to less than 1 reduces it to 1 instead"': [{ k: 'l46SerraEmb' }]
+});
+// the engine's message for a repeated trigger names Harmonic Prodigy: leave it out when it is not on the battlefield
+{ const _lg46 = log; log = function (msg) { try { if (typeof msg === 'string' && msg.includes(' (Harmonic Prodigy).') && G && !permsAll().some(x => AB(x).trigDouble)) arguments[0] = msg.replace(' (Harmonic Prodigy).', '.'); } catch (e) { } return _lg46.apply(this, arguments); }; }
 </script>
 
 <script src="/config.js"></script>
