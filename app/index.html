@@ -29557,8 +29557,8 @@ function* l52GyRetGen(s, op, ctx) {
   let pick;
   if (op.greatest) { const mx = Math.max(...list.map(c => +D(c).power || 0)); const top = list.filter(c => (+D(c).power || 0) === mx); pick = top.length === 1 ? top : [yield { t: 'pick', o: s, list: top, title: 'Elige la criatura de mayor fuerza', ai: l => bestBy(l, value) }].filter(Boolean); }
   else if (n === 1 && !op.upTo) pick = [yield { t: 'pick', o: s, list, title: op.title, ai: l => bestBy(l, value) }].filter(Boolean);
-  else pick = (yield { t: 'pickN', o: s, list, n: Math.min(n, list.length), title: op.title, ai: l => l.slice().sort((a, b) => value(b) - value(a)).slice(0, n) }) || [];
-  if (op.totalPow) { let tot = 0; pick = pick.filter(c => { const p = +D(c).power || 0; if (tot + p > op.totalPow) return false; tot += p; return true; }); }
+  else pick = (yield { t: 'pickN', o: s, list, n: Math.min(n, list.length), may: !!op.upTo, title: op.title, ai: l => l.slice().sort((a, b) => value(b) - value(a)).slice(0, n) }) || [];
+  if (op.totalPow != null) { let tot = 0; pick = pick.filter(c => { const p = +D(c).power || 0; if (tot + p > op.totalPow) return false; tot += p; return true; }); }
   for (const c of pick.slice(0, n)) { moveCard(c, op.to, op.to === 'bf' ? { ctl: s } : undefined); if (op.to === 'bf' && op.tapped) c.tapped = true; }
   log(`${pn(s)} devuelve ${pick.length} carta${pick.length === 1 ? '' : 's'} ${op.to === 'bf' ? 'al campo de batalla' : 'a su mano'}.`);
   if (op.noMax) G.p[s].noMaxHand = true;
@@ -30208,6 +30208,431 @@ function l53Line4(a, l) {
   return false;
 }
 { const _el53d = eoeLine; eoeLine = function (a, l, PE) { try { if (l53Line4(a, l)) return true; } catch (e) { console.error('l53Line4', l, e); } return _el53d.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 54: precons, fifth big batch. New costs for activated abilities (remove a counter from a permanent you
+   control, put a counter on this card, discard your hand, sacrifice two or three permanents, X costs that are not
+   mana: sacrifice X Treasures, exile X cards, tap X Knights, remove all counters), effects of activated abilities
+   that were done by hand, triggers on events the engine already has (a player loses, damage to a player, counters,
+   tokens, attacks, activations, draws, surveil, investigate, leaving the battlefield) and more sentences of
+   triggers, sagas and spells.
+   ===================================================================== */
+const l54Src = ctx => l50Src(ctx);
+const l54Gy = (s, f) => G.p[s].gy.map(id => G.cards[id]).filter(c => c && (!f || f(c)));
+const L54_CTRORD = ['m1', 'stun', 'time', 'fury', 'charge', 'oil', 'quest', 'page', 'p1', 'loy'];
+const l54CtrKinds = (x, kinds) => Object.keys(x.cnt || {}).filter(k => x.cnt[k] > 0 && (!kinds || kinds.includes(k)) && k !== 'lore');
+const l54RmOne = (x, kinds) => { const ks = l54CtrKinds(x, kinds).sort((a, b) => (L54_CTRORD.indexOf(a) + 99) % 99 - (L54_CTRORD.indexOf(b) + 99) % 99); const k = ks[0]; if (!k) return null; x.cnt[k]--; recomputeMods(); if (typeof stationRefresh === 'function') stationRefresh(x); sba(); log(`Se quita un contador ${typeof ctrName === 'function' ? ctrName(k) : k} de ${cn(x)}.`); return k; };
+const L54_RMF = { 'creature': x => isCreature(x), 'nonland permanent': x => !isLand(x), 'permanent': () => true, 'artifact': x => isType(x, 'artifact') };
+Object.assign(l31Cost, {
+  l54Rm: { es: c => `quitar un contador de ${c.other ? 'otro' : 'un'} ${({ creature: 'criatura', 'nonland permanent': 'permanente que no sea tierra', permanent: 'permanente', artifact: 'artefacto' })[c.f] || 'permanente'} tuyo`,
+    l: (c, s, src) => permsOf(s).filter(x => L54_RMF[c.f](x) && !(c.other && src && x.id === src.id) && l54CtrKinds(x, c.kinds).length), n: () => 1, go: (c, x) => l54RmOne(x, c.kinds) },
+  l54Put: { es: c => `poner un contador de ${c.kind} en esta carta`, l: (c, s, src) => (src && src.zone === 'bf' && src.ctl === s ? [src] : []), n: () => 1, go: (c, x) => { addCounters(x, 1, c.kind, true); log(`${cn(x)} recibe un contador de ${c.kind}.`); } }
+});
+{ const _cp54 = l29CostP; l29CostP = function (t) { const r = _cp54.apply(this, arguments); if (r) return r; let m;
+  if ((m = t.match(/^remove an? counter from (an?|another) (creature|nonland permanent|permanent|artifact) you control$/))) return { k: 'l54Rm', f: m[2], other: m[1] === 'another' };
+  if ((m = t.match(/^remove an? \+1\/\+1 counter from (an?|another) (creature|permanent) you control$/))) return { k: 'l54Rm', f: m[2], other: m[1] === 'another', kinds: ['p1'] };
+  if (/^remove a \+1\/\+1 counter or a charge counter from a permanent you control$/.test(t)) return { k: 'l54Rm', f: 'permanent', kinds: ['p1', 'charge'] };
+  if ((m = t.match(/^put an? ([a-z]+) counter on ~$/)) && !['+1/+1', '-1/-1'].includes(m[1])) return { k: 'l54Put', kind: m[1] };
+  return null;
+}; }
+// the bot only removes counters it can spare: -1/-1, stun and other neutral counters first, +1/+1 only from small creatures
+{ const _w54 = l29BotWants; l29BotWants = function (c, s, src) { if (c && c.k === 'l54Rm') { const L = l31Cost.l54Rm.l(c, s, src); return L.some(x => l54CtrKinds(x, c.kinds).some(k => k !== 'p1' && k !== 'loy') || (x.cnt.p1 || 0) >= 2); } return _w54.apply(this, arguments); }; }
+
+/* ---------- second part: sentences of triggers, activated abilities and spells ---------- */
+{ const _mc54 = moveCard; moveCard = function (c, to) { const from = c && c.zone; const wasCre = c && from === 'bf' && isCreature(c); const r = _mc54.apply(this, arguments);
+  try { if (G && c) {
+    if (wasCre && c.zone === 'gy') c.l54DiedT = G.turnsTaken;
+    if (to === 'bf' && from !== 'bf' && c.zone === 'bf' && isCreature(c)) for (const x of permsOf(c.ctl).filter(x => AB(x).l54Endrek)) { if (x.zone === 'bf' && permsOf(c.ctl).filter(y => isCreature(y) && l42Typ(y, 'thrull')).length >= 7) { sacrifice(x); log(`${pn(x.ctl)} controla siete o más Thrulls y sacrifica ${cn(x)}.`); } }
+  } } catch (e) { console.error('l54 move', e); }
+  return r; }; }
+{ const _ac54 = addCounters; addCounters = function (c, n, kind) { const r = _ac54.apply(this, arguments);
+  try { if (G && c && c.zone === 'bf' && kind === 'page' && AB(c).l54Tome && (c.cnt.page || 0) >= 4) { const s = c.ctl; moveCard(c, 'exile'); if (c.zone === 'exile') { gainLife(s, 4); log(`${cn(c)} tiene cuatro contadores de página: se exilia y ${pn(s)} gana 4 vidas.`); } } } catch (e) { console.error('l54 tome', e); }
+  return r; }; }
+{ const _xe54 = xEndStep; xEndStep = function (s) { try { if (G && !G.over) for (const c of permsAll().filter(c => c.l54SacEnd != null && c.l54SacEnd <= G.turnsTaken)) { c.l54SacEnd = null; sacrifice(c); log(`${cn(c)} se sacrifica al final del turno.`); } } catch (e) { console.error('l54 end', e); } return _xe54.apply(this, arguments); }; }
+const l54Bottom = (s, L) => { for (const c of shuffle(L.slice())) G.p[s].lib.push(c.id); };
+l50Simple('l54Do', o => o.desc, (op, ctx) => { const s = ctx.seat; const src = l54Src(ctx); const p = G.p[s];
+  switch (op.kind) {
+    case 'priest': { const n = l53Cnt('died', s); if (!n) { log('No murió ninguna criatura tuya este turno.'); return; } for (const c of permsOf(s).filter(isCreature)) addCounters(c, n, 'p1', true); log(`Cada criatura de ${pn(s)} recibe ${n} contadores +1/+1.`); break; }
+    case 'canopy': for (const c of permsOf(s).filter(c => isCreature(c) && c !== src)) { const n = Math.max(0, T(c)); if (n) addCounters(c, n, 'p1', true); } log(`Cada otra criatura de ${pn(s)} recibe tantos contadores +1/+1 como su resistencia.`); break;
+    case 'conquest': { if (!src || src.zone !== 'bf') return; addCounters(src, 1, 'quest', true); const n = (src.cnt.quest || 0) >= 6 ? 2 : 1; runOpsAI(parseEffects(`create ${n === 2 ? 'two' : 'a'} 1/1 colorless borg artifact creature token${n === 2 ? 's' : ''}`), { seat: s, src }); break; }
+    case 'kes': { if (!src || src.zone !== 'bf') return; addCounters(src, 1, 'time', true); const n = src.cnt.time || 0; drawCards(s, n); log(`${pn(s)} roba ${n} cartas.`); if (n >= 9) { sacrifice(src); log(`${cn(src)} tiene nueve contadores de tiempo y se sacrifica.`); } break; }
+    case 'scythe': { if (!src || src.zone !== 'bf') return; const n = G.p.filter(q => (q.lostTurn || 0) > 0).length; if (n) { addCounters(src, n, 'soul', true); log(`${cn(src)} recibe ${n} contador${n === 1 ? '' : 'es'} de alma.`); } break; }
+    case 'revealCre': { const p2 = G.p[s]; const seen = []; let hit = null; while (p2.lib.length) { const c = G.cards[p2.lib.shift()]; if (isCreatureCard(c)) { hit = c; c.zone = 'lib'; p2.lib.unshift(c.id); break; } seen.push(c); } if (hit) { moveCard(hit, 'bf', { ctl: s }); log(`${pn(s)} revela cartas hasta ${cn(hit)} y la pone en el campo.`); } l54Bottom(s, seen); break; }
+    case 'sapling': { if (!p.lib.length) return; const c = G.cards[p.lib[0]]; log(`${pn(s)} revela ${cn(c)}.`); if (!isCreatureCard(c)) return; gainLife(s, +D(c).toughness || 0); loseLife(s, +D(c).power || 0); moveCard(c, 'hand'); break; }
+    case 'vacuum': { const o = op.self ? s : bestBy(aliveSeats(), o => permsAll().filter(c => c.isCmd && c.ctl === o && o !== s).length * 10 - (o === s ? 99 : 0)); if (o == null) return; const L = permsAll().filter(c => c.isCmd && c.ctl === o); for (const c of L) moveCard(c, 'cmdz', { noRedirect: true }); log(`${pn(o)} devuelve ${L.length} comandante${L.length === 1 ? '' : 's'} a la zona de mando.`); break; }
+    case 'xathrid': { const L = permsOf(s).filter(c => isCreature(c) && c !== src); if (!L.length) { if (src) src.tapped = true; loseLife(s, 7); log(`${pn(s)} no puede sacrificar: gira ${src ? cn(src) : 'la carta'} y pierde 7 vidas.`, 'bad'); return; } const c = bestBy(L, c => -value(c) + P(c) / 2); const n = Math.max(0, P(c)); sacrifice(c); for (const o of oppsOf(s)) if (alive(o)) loseLife(o, n); log(`${pn(s)} sacrifica ${cn(c)}: cada oponente pierde ${n} vidas.`); break; }
+  }
+});
+l50Ch('l54Pick', o => o.desc, function* (s, op, ctx) { const src = l54Src(ctx); const p = G.p[s];
+  switch (op.kind) {
+    case 'retCre': { const L = l54Gy(s, c => isCreatureCard(c) && (!op.thisTurn || c.l54DiedT === G.turnsTaken)); if (!L.length) { log('No hay criaturas válidas en tu cementerio.'); return; } const c = yield { t: 'pick', o: s, list: L, title: 'Elige la criatura de tu cementerio', ai: l => bestBy(l, value) }; if (!c) return;
+      const gained = p.gainT === G.turnsTaken ? p.gainedTurn || 0 : 0; const toBf = op.to === 'bf' || (op.aerith && gained >= 7);
+      if (!toBf) { moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(s)}.`); break; }
+      moveCard(c, 'bf', { ctl: s }); log(`${cn(c)} vuelve al campo de batalla.`); if (c.zone !== 'bf') break;
+      if (op.hero && l42Typ(c, 'hero')) addCounters(c, op.hero, 'p1', true);
+      if (op.elf && l42Typ(c, 'elf')) runOpsAI(parseEffects('create two 1/1 green elf warrior creature tokens'), { seat: s, src });
+      if (op.sacEnd) c.l54SacEnd = G.turnsTaken; break; }
+    case 'wake': { const X = l50Xv(ctx); if (X <= 0) return; const L = l54Gy(s, isCreatureCard); const got = (yield { t: 'pickN', o: s, list: L, n: Math.min(X, L.length), title: `Elige ${X} criaturas de tu cementerio`, ai: l => l.slice().sort((a, b) => value(b) - value(a)).slice(0, X) }) || []; got.splice(X); for (const c of got) { moveCard(c, 'bf', { ctl: s }); if (c.zone === 'bf' && !op.nosac) c.l54SacEnd = G.turnsTaken; } log(`${pn(s)} devuelve ${got.length} criaturas al campo${op.nosac ? '' : '; se sacrificarán al final del turno'}.`); break; }
+    case 'moorland': { const n = src ? Math.max(0, P(src)) : 0; yield* CHGEN.l52GyRet(s, { k: 'l52GyRet', n: 'all', upTo: true, cre: true, other: true, totalPow: n, to: 'bf', desc: '', title: `Elige criaturas con fuerza total ${n} o menos` }, ctx); break; }
+    case 'rebirth': { const L = l54Gy(s); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige la carta que vuelve a tu mano', ai: l => bestBy(l, c => value(c) + (D(c).cmc || 0)) }; if (!c) return; moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(s)}.`); if (!isLand(c) && (D(c).cmc || 0) > 0) yield* l53AnyGen(s, { n: D(c).cmc }, ctx); break; }
+    case 'cowl': { if (!p.lib.length) return; const c = G.cards[p.lib[0]]; log(`${pn(s)} revela ${cn(c)}.`); if (isPermDef(D(c))) { const i = yield { t: 'ask', o: s, title: `¿Pones ${D(c).name} en el campo de batalla?`, labels: ['Sí', 'No'], ai: () => 0 }; if (i === 0) { moveCard(c, 'bf', { ctl: s }); return; } return; } const i = yield { t: 'ask', o: s, title: `¿Pones ${D(c).name} en el fondo de tu biblioteca?`, labels: ['Sí', 'No'], ai: () => (value(c) < 3 ? 0 : 1) }; if (i === 0) { p.lib.shift(); p.lib.push(c.id); } break; }
+    case 'reshaper': { if (!p.lib.length) return; const c = G.cards[p.lib[0]]; log(`${pn(s)} revela ${cn(c)}.`); let bf = false; if (isPermDef(D(c)) && (D(c).cmc || 0) <= 3) bf = (yield { t: 'ask', o: s, title: `¿Pones ${D(c).name} en el campo de batalla? (si no, a tu mano)`, labels: ['Al campo', 'A la mano'], ai: () => (isLand(c) ? 1 : 0) }) === 0; moveCard(c, bf ? 'bf' : 'hand', bf ? { ctl: s } : undefined); break; }
+    case 'top2': { const top = p.lib.slice(0, 2).map(id => G.cards[id]); if (!top.length) return; const c = top.length === 1 ? top[0] : yield { t: 'pick', o: s, list: top, title: 'Elige la carta para tu mano (la otra va al cementerio)', ai: l => bestBy(l, c => value(c) + (isType(c, 'artifact') ? 2 : 0)) }; for (const x of top) moveCard(x, x === c ? 'hand' : 'gy'); if (c && isType(c, 'artifact')) gainLife(s, 3); break; }
+    case 'named': { const re = op.re; const L = [...p.lib, ...p.gy].map(id => G.cards[id]).filter(c => re(c)); if (!L.length) { log(`${pn(s)} no encuentra la carta.`); return; } const c = L.length === 1 ? L[0] : yield { t: 'pick', o: s, list: L, title: 'Elige la carta para tu mano', ai: l => bestBy(l, value) }; if (!c) return; const fromLib = c.zone === 'lib'; moveCard(c, 'hand'); log(`${pn(s)} pone ${cn(c)} en su mano.`); if (fromLib) shuffle(p.lib); break; }
+    case 'plains': { const L = p.lib.map(id => G.cards[id]).filter(c => isLand(c) && /\bbasic\b/i.test(D(c).type_line || '') && /\bplains\b/i.test(D(c).type_line || '')); if (!L.length) { shuffle(p.lib); return; } const c = L[0]; const more = oppsOf(s).some(o => permsOf(o).filter(isLand).length > permsOf(s).filter(isLand).length); if (more) { moveCard(c, 'bf', { ctl: s }); c.tapped = true; log(`${pn(s)} pone ${cn(c)} en el campo girada.`); } else { moveCard(c, 'hand'); log(`${pn(s)} pone ${cn(c)} en su mano.`); } shuffle(p.lib); break; }
+    case 'perrie': { const L = permsOf(s).filter(isCreature); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige tu criatura', ai: l => bestBy(l, P) }; if (!c) return; const K = new Set(); for (const x of permsOf(s)) for (const k of Object.keys(x.cnt || {})) if (x.cnt[k] > 0) K.add(k); const n = K.size; c.tp = (c.tp || 0) + n; c.tt = (c.tt || 0) + n; (c.tkw ||= []).push('trample'); log(`${cn(c)} obtiene +${n}/+${n} y arrollar.`); break; }
+    case 'bane': { const L = permsAll().filter(c => isType(c, 'enchantment') && !l27Hexp(c, s)); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige el encantamiento', ai: l => bestBy(l.filter(c => c.ctl !== s), value) || null }; if (!c) return; const o = c.ctl; const n = D(c).cmc || 0; const i = yield { t: 'ask', o, title: `¿Sacrificas ${D(c).name} o recibes ${n} de daño?`, labels: ['Sacrificarlo', `Recibir ${n} de daño`], ai: () => (G.p[o].life - n > 10 && value(c) >= 4 ? 1 : 0) }; if (i === 0) { sacrifice(c); log(`${pn(o)} sacrifica ${cn(c)}.`); } else { damagePlayer(o, n, c); log(`${cn(c)} hace ${n} de daño a ${pn(o)}.`, 'bad'); } break; }
+  }
+});
+Object.assign(L31_TWO, {
+  'put x +1/+1 counters on each creature you control, where x is the number of creatures that died under your control this turn': [{ k: 'l54Do', kind: 'priest', desc: 'Contadores +1/+1 en tus criaturas según las que murieron este turno' }],
+  "put a number of +1/+1 counters on each other creature you control equal to that creature's toughness": [{ k: 'l54Do', kind: 'canopy', desc: 'Cada otra criatura tuya recibe contadores según su resistencia' }],
+  'put a quest counter on ~. create a 1/1 colorless borg artifact creature token. if ~ has six or more quest counters on it, create two of those tokens instead': [{ k: 'l54Do', kind: 'conquest', desc: 'Contador de misión y crear un Borg (dos con seis contadores)' }],
+  'put a time counter on ~, then draw x cards, where x is the number of time counters on her. then if she has nine or more time counters on her, sacrifice her': [{ k: 'l54Do', kind: 'kes', desc: 'Contador de tiempo, robar tantas como contadores; con nueve, sacrificarla' }],
+  'put a soul counter on ~ for each player who lost life this turn': [{ k: 'l54Do', kind: 'scythe', desc: 'Un contador de alma por cada jugador que perdió vida este turno' }],
+  'reveal cards from the top of your library until you reveal a creature card. put that card onto the battlefield and the rest on the bottom of your library in a random order': [{ k: 'l54Do', kind: 'revealCre', desc: 'Revelar hasta una criatura y ponerla en el campo' }],
+  "reveal the top card of your library. if it's a creature card, you gain life equal to that card's toughness, lose life equal to its power, then put it into your hand": [{ k: 'l54Do', kind: 'sapling', desc: 'Revelar la primera carta: si es criatura, ganar su resistencia, perder su fuerza y a la mano' }],
+  'target player returns each commander they control from the battlefield to the command zone': [{ k: 'l54Do', kind: 'vacuum', desc: 'Un jugador devuelve sus comandantes a la zona de mando' }],
+  "sacrifice a creature other than ~, then each opponent loses life equal to the sacrificed creature's power. if you can't sacrifice a creature, tap ~ and you lose 7 life": [{ k: 'l54Do', kind: 'xathrid', desc: 'Sacrificar otra criatura: cada oponente pierde su fuerza (si no, pierdes 7)' }],
+  'return target creature card from your graveyard to the battlefield. if a hero enters this way, it enters with two additional +1/+1 counters on it': [{ k: 'l54Pick', kind: 'retCre', to: 'bf', hero: 2, desc: 'Devolver una criatura al campo (Héroe: +2 contadores)' }],
+  "return target creature card from your graveyard to the battlefield. if it's an elf, create two 1/1 green elf warrior creature tokens": [{ k: 'l54Pick', kind: 'retCre', to: 'bf', elf: true, desc: 'Devolver una criatura al campo (Elfo: dos fichas de Elfo)' }],
+  'return target creature card from your graveyard to your hand. if you gained 7 or more life this turn, return that card to the battlefield instead': [{ k: 'l54Pick', kind: 'retCre', aerith: true, desc: 'Devolver una criatura a la mano (al campo si ganaste 7 o más vidas)' }],
+  'return to the battlefield target creature card in your graveyard that was put there from the battlefield this turn': [{ k: 'l54Pick', kind: 'retCre', to: 'bf', thisTurn: true, desc: 'Devolver al campo una criatura que murió este turno' }],
+  'return x target creature cards from your graveyard to the battlefield. sacrifice those creatures at the beginning of the next end step': [{ k: 'l54Pick', kind: 'wake', desc: 'Devolver X criaturas al campo (se sacrifican al final del turno)' }],
+  "return any number of other creature cards with total power x or less from your graveyard to the battlefield, where x is ~'s power. exile ~": [{ k: 'l54Pick', kind: 'moorland', desc: 'Devolver criaturas con fuerza total hasta la de esta' }],
+  "return target card from your graveyard to your hand. if you return a nonland card to your hand this way, ~ deals damage equal to that card's mana value to any target": [{ k: 'l54Pick', kind: 'rebirth', desc: 'Devolver una carta a la mano y hacer daño igual a su valor de maná' }],
+  "reveal the top card of your library. if it's a permanent card, you may put it onto the battlefield. otherwise, you may put it on the bottom of your library": [{ k: 'l54Pick', kind: 'cowl', desc: 'Revelar la primera: permanente al campo; si no, puedes ponerla al fondo' }],
+  "reveal the top card of your library. you may put that card onto the battlefield if it's a permanent card with mana value 3 or less. otherwise, put that card into your hand": [{ k: 'l54Pick', kind: 'reshaper', desc: 'Revelar la primera: permanente de valor 3 o menos al campo; si no, a la mano' }],
+  'reveal the top two cards of your library. put one of them into your hand and the other into your graveyard. if you put an artifact card into your hand this way, you gain 3 life': [{ k: 'l54Pick', kind: 'top2', desc: 'Dos primeras: una a la mano y otra al cementerio (artefacto: +3 vidas)' }],
+  'search your library and/or graveyard for a card named command tower, reveal it, and put it into your hand. if you search your library this way, shuffle': [{ k: 'l54Pick', kind: 'named', re: c => D(c).name === 'Command Tower', desc: 'Buscar Command Tower en tu biblioteca o cementerio' }],
+  'search your library and/or graveyard for a card named tardis, reveal it, and put it into your hand. if you search your library this way, shuffle': [{ k: 'l54Pick', kind: 'named', re: c => D(c).name === 'TARDIS', desc: 'Buscar TARDIS en tu biblioteca o cementerio' }],
+  'search your library and/or graveyard for a basic land card or a card named starship enterprise, reveal it, and put it into your hand. if you search your library this way, shuffle': [{ k: 'l54Pick', kind: 'named', re: c => (isLand(c) && /\bbasic\b/i.test(D(c).type_line || '')) || /^Starship Enterprise/.test(D(c).name), desc: 'Buscar una tierra básica o Starship Enterprise' }],
+  'search your library for a basic plains card and reveal it. if an opponent controls more lands than you, put it onto the battlefield tapped. otherwise, put it into your hand. then shuffle': [{ k: 'l54Pick', kind: 'plains', desc: 'Buscar una Llanura básica (al campo si un oponente tiene más tierras)' }],
+  'target creature you control gains trample and gets +x/+x until end of turn, where x is the number of different kinds of counters among permanents you control': [{ k: 'l54Pick', kind: 'perrie', desc: 'Tu criatura obtiene +X/+X y arrollar (X = tipos de contadores)' }],
+  'target enchantment deals damage equal to its mana value to its controller unless that player sacrifices it': [{ k: 'l54Pick', kind: 'bane', desc: 'Un encantamiento hace daño a su controlador salvo que lo sacrifique' }]
+});
+function l54Line(a, l) {
+  const t = l29T(l); const F = (re, k) => re.test(t) && l31Flag(a, k, true);
+  return F(/^when there are four or more page counters on ~, exile it\. if you do, you gain 4 life\.?$/, 'l54Tome')
+    || F(/^when you control seven or more thrulls, sacrifice ~\.?$/, 'l54Endrek');
+}
+{ const _el54 = eoeLine; eoeLine = function (a, l, PE) { try { if (l54Line(a, l)) return true; } catch (e) { console.error('l54Line', l, e); } return _el54.apply(this, arguments); }; }
+
+/* ---------- third part: more costs (with X, «discard your hand», «sacrifice three…», «exile two creature cards from a single graveyard»…) ---------- */
+const l54PickMany = async (list, title, max) => { const got = []; while (got.length < (max ?? list.length)) { const rest = list.filter(c => !got.includes(c)); if (!rest.length) break; const c = __R(ME, G, await pickFromList(rest, `${title} (${got.length} elegidas; cancela para terminar)`)); if (!c) break; got.push(c); } return got; };
+const L54_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+Object.assign(l31Cost, {
+  l54Hand: { es: () => 'descartar tu mano', l: (c, s) => [s], n: () => 1, go: (c, s) => { const p = G.p[s]; const L = p.hand.map(id => G.cards[id]); for (const x of L) moveCard(x, 'gy'); log(`${pn(s)} descarta su mano (${L.length} carta${L.length === 1 ? '' : 's'}).`); } },
+  l54SacN: { es: c => `sacrificar ${c.n} ${c.other ? 'otros ' : ''}${c.es}`, l: (c, s, src) => permsOf(s).filter(x => c.f(x) && !(c.other && src && x.id === src.id)), n: c => c.n, go: (c, x) => sacrifice(x) },
+  l54GyTwo: { es: () => 'exiliar dos cartas de criatura de un mismo cementerio', l: () => { const L = []; for (let i = 0; i < G.p.length; i++) { const g = l54Gy(i, isCreatureCard); if (g.length >= 2) L.push(i); } return L; }, n: () => 1,
+    go: (c, o) => { const L = l54Gy(o, isCreatureCard).sort((a, b) => value(a) - value(b)).slice(0, 2); for (const x of L) moveCard(x, 'exile'); log(`Se exilian ${L.map(cn).join(' y ')} del cementerio de ${pn(o)}.`); } }
+});
+// l31Cost.n receives the cost in the tanda 31 code only as n(); keep compatibility
+{ const _ok54 = l29CostOk; l29CostOk = function (c, s, src) { if (c && (c.k === 'l54SacN' || c.k === 'l54Hand' || c.k === 'l54GyTwo')) { const q = l31Cost[c.k]; return q.l(c, s, src).length >= q.n(c); } return _ok54.apply(this, arguments); }; }
+{ const _bp54 = l29BotPay; l29BotPay = function (c, s, src) { if (c && c.k === 'l54Hand') { l31Cost.l54Hand.go(c, s); return true; } if (c && c.k === 'l54GyTwo') { const L = l31Cost.l54GyTwo.l(); if (!L.length) return false; const o = L.find(i => i !== s) ?? L[0]; l31Cost.l54GyTwo.go(c, o); return true; }
+  if (c && c.k === 'l54SacN') { const L = l31Cost.l54SacN.l(c, s, src).sort((a, b) => value(a) - value(b)); if (L.length < c.n) return false; for (const x of L.slice(0, c.n)) sacrifice(x); return true; } return _bp54.apply(this, arguments); }; }
+{ const _pp54 = l29CostPay; l29CostPay = async function (c, s, src) {
+  if (c && (c.k === 'l54Hand' || c.k === 'l54SacN' || c.k === 'l54GyTwo') && isBotSeat(s)) return l29BotPay(c, s, src);
+  if (c && c.k === 'l54Hand') { l31Cost.l54Hand.go(c, s); return true; }
+  if (c && c.k === 'l54GyTwo') { const L = l31Cost.l54GyTwo.l(); if (!L.length) return false; const o = L.length === 1 ? L[0] : __R(ME, G, await askChoice('¿De qué cementerio exilias dos cartas de criatura?', L.map(i => pn(i)))); const who = L.length === 1 ? o : L[o]; if (who == null) return false;
+    const g = l54Gy(who, isCreatureCard); const got = __R(ME, G, await l54PickMany(g, 'Elige dos cartas de criatura para exiliar', 2)); const two = got.length === 2 ? got : g.slice(0, 2); for (const x of two) moveCard(x, 'exile'); return true; }
+  if (c && c.k === 'l54SacN') { const L = l31Cost.l54SacN.l(c, s, src); if (L.length < c.n) return false; const g = []; for (let i = 0; i < c.n; i++) { const x = __R(ME, G, await l25Must(L.filter(z => !g.includes(z)), `${src ? D(src).name + ': ' : ''}${l31Cost.l54SacN.es(c)}`)); if (!x) return false; g.push(x); } for (const x of g) sacrifice(x); return true; }
+  return __R(ME, G, await _pp54.apply(this, arguments)); }; }
+{ const _w54b = l29BotWants; l29BotWants = function (c, s, src) { if (c && c.k === 'l54Hand') return G.p[s].hand.length <= 1; if (c && c.k === 'l54GyTwo') return l29CostOk(c, s, src); if (c && c.k === 'l54SacN') { const L = l31Cost.l54SacN.l(c, s, src); return L.length >= c.n && L.filter(x => value(x) <= 3 || x.token).length >= c.n; } return _w54b.apply(this, arguments); }; }
+{ const _cp54b = l29CostP; l29CostP = function (t) { const r = _cp54b.apply(this, arguments); if (r) return r; let m;
+  if (t === 'discard your hand') return { k: 'l54Hand' };
+  if (t === 'exile two creature cards from a single graveyard') return { k: 'l54GyTwo' };
+  if ((m = t.match(/^remove (four|five|six|seven|eight|ten|twelve) ([a-z0-9+\/-]+) counters from ~$/))) return { k: 'ctr', n: L54_NUM[m[1]], kind: l28CtrK(m[2]) };
+  if (t === 'sacrifice two creatures') return { k: 'l54SacN', n: 2, es: 'criaturas', f: isCreature };
+  if (t === 'sacrifice three other artifacts and/or creatures') return { k: 'l54SacN', n: 3, other: true, es: 'artefactos o criaturas', f: x => isCreature(x) || isType(x, 'artifact') };
+  return null;
+}; }
+/* ---------- activated abilities with an X cost that is not mana (sacrifice X treasures, exile X cards from your graveyard, tap X knights, remove all counters) ---------- */
+const L54_XC = [
+  [/^sacrifice x treasures$/, { k: 'sac', es: 'Tesoros', f: x => /\btreasure\b/i.test(D(x).type_line || '') || D(x).name === 'Treasure' }],
+  [/^sacrifice x clues$/, { k: 'sac', es: 'Pistas', f: x => /\bclue\b/i.test(D(x).type_line || '') }],
+  [/^sacrifice x other creatures$/, { k: 'sac', es: 'otras criaturas', f: isCreature, other: true }],
+  [/^exile x cards from your graveyard$/, { k: 'gy', es: 'cartas de tu cementerio' }],
+  [/^tap x untapped knights you control$/, { k: 'tap', es: 'Caballeros enderezados', f: x => isCreature(x) && l42Typ(x, 'knight') && !x.tapped, other: true }],
+  [/^tap x untapped artifacts you control$/, { k: 'tap', es: 'artefactos enderezados', f: x => isType(x, 'artifact') && !x.tapped, other: true }],
+  [/^remove all ([a-z+\/0-9-]+) counters from ~$/, { k: 'rm' }]
+];
+const l54XList = (q, s, src) => q.k === 'gy' ? l54Gy(s) : q.k === 'rm' ? [] : permsOf(s).filter(x => q.f(x) && !(q.other && src && x.id === src.id));
+const l54XOps = (ops, X) => ops.map(o => (typeof o.f === 'string' && /\bx\b/.test(o.f) ? Object.assign({}, o, { f: o.f.replace(/\bx\b/g, String(X)) }) : o));
+const l54XMax = (q, s, src) => q.k === 'rm' ? (src && src.cnt[q.kind]) || 0 : l54XList(q, s, src).length;
+const l54XPay = (q, L, s, src) => { if (q.k === 'sac') for (const x of L) sacrifice(x); else if (q.k === 'gy') for (const x of L) moveCard(x, 'exile'); else if (q.k === 'tap') for (const x of L) x.tapped = true; else if (q.k === 'rm' && src) src.cnt[q.kind] = 0; recomputeMods(); };
+// how big the bot makes X: just enough for the effect when it can tell, otherwise as much as it can spare
+function l54XBot(op, s, src) {
+  const q = op.xc; const mx = l54XMax(q, s, src); if (q.k === 'rm') return mx; if (!mx) return 0;
+  const opp = permsAll().filter(c => isCreature(c) && c.ctl !== s && !l27Hexp(c, s));
+  if (op.want === 'tough') { const t = bestBy(opp.filter(c => toughLeft(c) <= mx), value); return t ? Math.max(1, toughLeft(t)) : 0; }
+  if (op.want === 'pow') { const t = bestBy(opp.filter(c => P(c) <= mx), value); return t ? Math.max(0, P(t)) : 0; }
+  if (op.want === 'gyCre') { const n = l54Gy(s, isCreatureCard).length; const cheap = l54XList(q, s, src).filter(x => x.token || value(x) <= 2).length; return Math.min(n, cheap); }
+  return mx;
+}
+l31Op('l54PayX', op => `Pagar X (${op.xc.k === 'rm' ? 'quitar todos los contadores' : op.xc.es}): ${op.ops.map(opText).join(', ')}`, function (op, ctx) {
+  const s = ctx.seat, src = l28Src(ctx); const X = l54XBot(op, s, src); if (X <= 0 && op.xc.k !== 'rm') { log('No vale la pena pagar X.'); return; }
+  const L = l54XList(op.xc, s, src).sort((a, b) => value(a) - value(b)).slice(0, X); l54XPay(op.xc, L, s, src); log(`${pn(s)} paga X = ${X}.`); runOpsAI(l54XOps(op.ops, X), Object.assign({}, ctx, { amount: X }));
+}, async function (op, pr) {
+  const s = pr.ctx.seat, src = l28Src(pr.ctx); let X = 0, L = [];
+  if (op.xc.k === 'rm') X = l54XMax(op.xc, s, src);
+  else { const all = l54XList(op.xc, s, src); if (!all.length) { toast('No tienes nada con qué pagar X.', true); return; } L = __R(ME, G, await l54PickMany(all, `Elige qué pagas como X (${op.xc.es})`)); X = L.length; }
+  l54XPay(op.xc, L, s, src); log(`${pn(s)} paga X = ${X}.`); __R(ME, G, await l31Sub(l54XOps(op.ops, X), pr, Object.assign({}, pr.ctx, { amount: X })));
+});
+function l54XActLine(a, l) {
+  const t = l29T(l); const m = t.match(/^([^":]+): ([^"]+?)((?:\. activate only as a sorcery)?)\.?$/); if (!m) return false;
+  let gen = 0, pips = [], tap = false, xc = null;
+  for (const p of m[1].split(', ')) {
+    if (/^(?:\{[wubrgc\d\/]+\})+$/.test(p) && p !== '{t}') { const z = parseCost(p); gen += z.generic; pips = pips.concat(z.pips); continue; }
+    if (p === '{t}') { tap = true; continue; }
+    const hit = L54_XC.find(([re]) => re.test(p)); if (!hit || xc) return false; xc = Object.assign({}, hit[1]); if (xc.k === 'rm') xc.kind = l28CtrK(p.match(hit[0])[1]);
+  }
+  if (!xc) return false;
+  let eff = m[2].replace(/ for each [a-z+\/0-9-]+ counter removed this way$/, '').replace(/, where x is the number of [a-z+\/0-9-]+ counters removed this way/, '');
+  if (/gets -1\/-1 until end of turn$/.test(eff) && m[2] !== eff) eff = eff.replace('-1/-1', '-x/-x');
+  const o = L31_TWO[eff] ? (typeof L31_TWO[eff] === 'function' ? L31_TWO[eff]() : L31_TWO[eff]) : parseEffects(eff); if (!o || !o.length || o.some(z => z.k === 'manual')) return false;
+  const want = /-x\/-x/.test(eff) ? 'tough' : /power x or less/.test(eff) ? 'pow' : /return x target creature cards from your graveyard/.test(eff) ? 'gyCre' : 'max';
+  a.acts.push(x26PlainAct({ generic: gen, pips, tap, x26c: {}, x26key: ++X26_ACTKEY, ops: [{ k: 'l54PayX', xc, want, ops: o }], cond: Object.assign({ l54X: xc }, m[3] ? { sorcery: true } : {}), text: l })); return true;
+}
+{ const _co54 = actCondOk; actCondOk = function (act, c, s) { const k = act.cond || {}; if (k.l54X && k.l54X.k !== 'rm' && !l54XList(k.l54X, s, c).length) return 'No tienes nada con qué pagar X.'; if (k.l54X && k.l54X.k === 'rm' && !l54XMax(k.l54X, s, c)) return 'No tiene contadores.'; return _co54.apply(this, arguments); }; }
+{ const _el54b = eoeLine; eoeLine = function (a, l, PE) { try { if (l54XActLine(a, l)) return true; } catch (e) { console.error('l54XActLine', l, e); } return _el54b.apply(this, arguments); }; }
+/* ---------- effects of activated abilities ---------- */
+l50Simple('l54Do2', o => o.desc, (op, ctx) => { const s = ctx.seat; const src = l54Src(ctx); const p = G.p[s];
+  switch (op.kind) {
+    case 'reshape': { const seen = []; let hit = null; while (p.lib.length) { const c = G.cards[p.lib.shift()]; seen.push(c); if (op.f(c)) { hit = c; break; } } const rest = seen.filter(c => c !== hit); for (const c of shuffle(rest)) p.lib.push(c.id); if (hit) { hit.zone = 'lib'; p.lib.unshift(hit.id); moveCard(hit, 'bf', { ctl: s }); log(`${pn(s)} revela ${seen.length} carta${seen.length === 1 ? '' : 's'} y pone ${cn(hit)} en el campo.`); } if (op.dmg && seen.length) { damagePlayer(s, seen.length, src); log(`${src ? cn(src) : 'La carta'} le hace ${seen.length} de daño a ${pn(s)}.`, 'bad'); } break; }
+    case 'bag': { const r = 1 + Math.floor(rnd() * 8); log(`${pn(s)} saca un ${r} en el dado de 8.`); const seen = []; let hit = null; while (p.lib.length) { const c = G.cards[p.lib.shift()]; seen.push(c); if (isCreatureCard(c) && (D(c).cmc || 0) === r) { hit = c; break; } } for (const c of shuffle(seen.filter(c => c !== hit))) p.lib.push(c.id); if (hit) { hit.zone = 'lib'; p.lib.unshift(hit.id); moveCard(hit, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(hit)} en el campo.`); } else log('No sale ninguna criatura con ese valor de maná.'); break; }
+    case 'whelp': { if (!src || src.zone !== 'bf') return; src.tp = (src.tp || 0) + 1; const k = src.l54WhT === G.turnsTaken ? (src.l54WhN || 0) + 1 : 1; src.l54WhT = G.turnsTaken; src.l54WhN = k; log(`${cn(src)} obtiene +1/+0 (${k}.ª vez este turno).`); if (k >= 4) src.l54SacEnd = G.turnsTaken; recomputeMods(); break; }
+    case 'ashling': { if (!src || src.zone !== 'bf') return; addCounters(src, 1, 'p1', true); const k = src.l54AsT === G.turnsTaken ? (src.l54AsN || 0) + 1 : 1; src.l54AsT = G.turnsTaken; src.l54AsN = k; if (k !== 3) { log(`${cn(src)} recibe un contador +1/+1.`); return; } const n = src.cnt.p1 || 0; src.cnt.p1 = 0; recomputeMods(); log(`${cn(src)} pierde sus ${n} contadores y hace ${n} de daño a cada criatura y cada jugador.`, 'bad'); if (n > 0) { for (const c of permsAll().filter(isCreature)) dealDamage(c, n, src); for (const i of aliveSeats()) damagePlayer(i, n, src); } sba(); break; }
+    case 'jar': { const n = Math.max(0, ctx.amount || 0); const top = p.lib.slice(0, n).map(id => G.cards[id]); if (!top.length) return; const c = bestBy(top, value); p.lib.splice(0, top.length); for (const x of shuffle(top.filter(x => x !== c))) p.lib.push(x.id); c.zone = 'lib'; p.lib.unshift(c.id); moveCard(c, 'hand'); log(`${pn(s)} mira ${top.length} cartas y se queda una.`); break; }
+    case 'keskit': { const top = p.lib.slice(0, 3).map(id => G.cards[id]); if (!top.length) return; const bad = top.length === 3 ? top.slice().sort((a, b) => value(a) - value(b))[0] : null; for (const c of top) moveCard(c, c === bad ? 'gy' : 'hand'); log(`${pn(s)} se queda ${top.length - (bad ? 1 : 0)} cartas y pone la otra en el cementerio.`); break; }
+  }
+});
+l50Ch('l54Pick2', o => o.desc, function* (s, op, ctx) { const src = l54Src(ctx); const p = G.p[s];
+  switch (op.kind) {
+    case 'tariel': { const os = oppsOf(s).filter(o => l54Gy(o, isCreatureCard).length); if (!os.length) { log('Ningún oponente tiene criaturas en el cementerio.'); return; } const i = os.length === 1 ? 0 : yield { t: 'ask', o: s, title: '¿El cementerio de qué oponente?', labels: os.map(pn), ai: () => os.indexOf(bestBy(os, o => l54Gy(o, isCreatureCard).reduce((a, c) => a + value(c), 0))) }; const o = os[i] ?? os[0]; const L = l54Gy(o, isCreatureCard); const c = L[Math.floor(rnd() * L.length)]; moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(c)} (elegida al azar del cementerio de ${pn(o)}) en el campo bajo su control.`); break; }
+    case 'scholar': { const L = p.lib.map(id => G.cards[id]).filter(c => /\bplains\b/i.test(D(c).type_line || '')); if (!L.length) { shuffle(p.lib); log(`${pn(s)} no encuentra ninguna Llanura.`); return; } const c = L[0]; const more = oppsOf(s).some(o => permsOf(o).filter(isLand).length > permsOf(s).filter(isLand).length); let bf = false; if (more) bf = (yield { t: 'ask', o: s, title: `¿Pones ${D(c).name} en el campo girada? (si no, a tu mano)`, labels: ['Al campo', 'A la mano'], ai: () => 0 }) === 0; if (bf) { moveCard(c, 'bf', { ctl: s }); c.tapped = true; } else moveCard(c, 'hand'); log(`${pn(s)} busca ${cn(c)} y la pone ${bf ? 'en el campo girada' : 'en su mano'}.`); shuffle(p.lib); break; }
+  }
+});
+Object.assign(L31_TWO, {
+  'reveal cards from the top of your library until you reveal an artifact card. put that card onto the battlefield and the rest on the bottom of your library in a random order. ~ deals damage to you equal to the number of cards revealed this way': [{ k: 'l54Do2', kind: 'reshape', f: c => isType(c, 'artifact'), dmg: true, desc: 'Revelar hasta un artefacto, ponerlo en el campo y recibir daño por las cartas reveladas' }],
+  'roll a d8. reveal cards from the top of your library until you reveal a creature card with mana value equal to the result. put that card onto the battlefield and the rest on the bottom of your library in a random order': [{ k: 'l54Do2', kind: 'bag', desc: 'Tirar un dado de 8 y poner en el campo una criatura con ese valor de maná' }],
+  '~ gets +1/+0 until end of turn. if this ability has been activated four or more times this turn, sacrifice ~ at the beginning of the next end step': [{ k: 'l54Do2', kind: 'whelp', desc: '+1/+0 (a la cuarta vez, se sacrifica al final del turno)' }],
+  'put a +1/+1 counter on ~. if this is the third time this ability has resolved this turn, remove all +1/+1 counters from ~, and it deals that much damage to each creature and each player': [{ k: 'l54Do2', kind: 'ashling', desc: 'Contador +1/+1 (a la tercera vez, explota)' }],
+  'look at the top x cards of your library. put one of them into your hand and the rest on the bottom of your library in any order': [{ k: 'l54Do2', kind: 'jar', desc: 'Mirar las X primeras y quedarse una' }],
+  'look at the top three cards of your library. put two of them into your hand and the other into your graveyard': [{ k: 'l54Do2', kind: 'keskit', desc: 'Mirar tres, dos a la mano y una al cementerio' }],
+  "choose a creature card at random from target opponent's graveyard. put that card onto the battlefield under your control": [{ k: 'l54Pick2', kind: 'tariel', desc: 'Poner en el campo una criatura al azar del cementerio de un oponente' }],
+  "search your library for a plains card and reveal it. if an opponent controls more lands than you, you may put that card onto the battlefield tapped. if you don't put the card onto the battlefield, put it into your hand. then shuffle": [{ k: 'l54Pick2', kind: 'scholar', desc: 'Buscar una Llanura (al campo girada si un oponente tiene más tierras)' }],
+  'return x target creature cards from your graveyard to the battlefield': [{ k: 'l54Pick', kind: 'wake', nosac: true, desc: 'Devolver X criaturas de tu cementerio al campo' }],
+  'flip a coin. if you win the flip, destroy target artifact and untap ~. if you lose the flip, sacrifice ~': () => { const w = parseEffects('destroy target artifact').concat(parseEffects('untap ~')); const z = parseEffects('sacrifice ~'); return w.length === 2 && z.length ? [{ k: 'l28Coin', win: w, lose: z }] : null; },
+  'create a 3/1 red beast creature token named carnivore': () => parseEffects('create a 3/1 red beast creature token')
+});
+
+/* ---------- fourth part: triggers that need an event the engine already has (draws, deaths with a -1/-1 counter, the second spell, end step, entering) ---------- */
+{ const _dc54 = drawCards; drawCards = function (s, n) { const h0 = G && G.p[s] ? G.p[s].hand.length : 0; const r = _dc54.apply(this, arguments);
+  try { if (G && !G.over && G.p[s]) { const got = Math.max(0, G.p[s].hand.length - h0); if (got) for (const x of permsAll().filter(x => x.ctl !== s && AB(x).l54Eye)) for (let i = 0; i < got && x.zone === 'bf'; i++) { if (isBotSeat(x.ctl)) { const q = solve(x.ctl, { generic: 1, pips: [] }); if (q && G.p[x.ctl].hand.length < 8) { pay(x.ctl, q); _dc54(x.ctl, 1); log(`${pn(x.ctl)} paga {1} y roba una carta (${D(x).name}).`); } } else trigger(x, parseEffects('you may pay {1}. if you do, draw a card')); } } } catch (e) { console.error('l54 eye', e); }
+  return r; }; }
+{ const _mc54b = moveCard; moveCard = function (c, to) { const had = !!(c && c.zone === 'bf' && isCreature(c) && (c.cnt.m1 || 0) > 0); const from = c && c.zone; const r = _mc54b.apply(this, arguments);
+  try { if (G && c) {
+    if (had && c.zone === 'gy') for (const x of permsAll().filter(x => AB(x).l54Blowfly)) { if (permsAll().some(isCreature)) trigger(x, parseEffects('put a -1/-1 counter on target creature')); }
+    if (from !== 'bf' && c.zone === 'bf' && AB(c).l54Thief) { let n = 0; for (const x of permsAll()) if (x !== c) for (const k of Object.keys(x.cnt || {})) { if (x.cnt[k] > 0 && k !== 'lore') { n += x.cnt[k]; x.cnt[k] = 0; } } recomputeMods(); if (n) addCounters(c, n, 'p1', true); log(`${cn(c)} quita todos los contadores (${n}) y entra con ${n} contadores +1/+1.`); sba(); }
+    if (from !== 'bf' && c.zone === 'bf' && AB(c).l54Hydra) { const X = c.xPaid || c.xVal || 0; let t = 0; const rolls = []; for (let i = 0; i < X; i++) { const d = 1 + Math.floor(rnd() * 6); rolls.push(d); t += d; } if (t) addCounters(c, t, 'p1', true); log(`${cn(c)} tira ${X} dado${X === 1 ? '' : 's'} de 6 (${rolls.join(', ') || '—'}) y entra con ${t} contadores +1/+1.`); }
+  } } catch (e) { console.error('l54 move b', e); }
+  return r; }; }
+{ const _fe54 = fxEv; fxEv = function (ev, info) { const r = _fe54.apply(this, arguments);
+  try { if (G && !G.over && ev === 'cast' && info && info.nth === 2) for (const x of permsOf(info.s).filter(x => AB(x).l54Aligned)) { addCounters(x, 1, 'rally', true); const n = x.cnt.rally || 0; runOpsAI(parseEffects(`create ${n} 1/1 white monk creature tokens with prowess`), { seat: x.ctl, src: x }); log(`${cn(x)} recibe un contador de reunión y crea ${n} Monje${n === 1 ? '' : 's'}.`); } } catch (e) { console.error('l54 cast', e); }
+  return r; }; }
+{ const _ac54b = addCounters; addCounters = function (c, n) { const r = _ac54b.apply(this, arguments); try { if (G && c && n > 0) c.l54CtrT = G.turnsTaken; } catch (e) {} return r; }; }
+{ const _xe54b = xEndStep; xEndStep = function (s) { try { if (G && !G.over) for (const x of permsOf(s).filter(x => AB(x).l54Wakka && x.l54CtrT === G.turnsTaken)) { for (const c of permsOf(s).filter(c => isCreature(c) && c !== x)) addCounters(c, 1, 'p1', true); log(`${cn(x)}: cada otra criatura de ${pn(s)} recibe un contador +1/+1.`); } } catch (e) { console.error('l54 wakka', e); } return _xe54b.apply(this, arguments); }; }
+{ const _bt54 = beginTurn; beginTurn = function (s) { const r = _bt54.apply(this, arguments);
+  try { if (G && !G.over && alive(s)) for (const x of permsAll().filter(x => AB(x).l54Auth)) { const t = x.att != null ? G.cards[x.att] : null; if (t && t.zone === 'bf' && t.ctl === s) { drawCards(s, 1); log(`${pn(s)} roba una carta adicional (${D(x).name}).`); } } } catch (e) { console.error('l54 auth', e); }
+  return r; }; }
+l50Simple('l54Neheb', () => 'Añadir {R} por cada vida que perdieron tus oponentes este turno', (op, ctx) => { const s = ctx.seat; const n = oppsOf(s).reduce((a, o) => a + (G.p[o].lostTurn || 0), 0); if (!n) { log('Tus oponentes no han perdido vida este turno.'); return; } XOPS.addMana({ k: 'addMana', syms: Array(n).fill('R') }, ctx); log(`${pn(s)} añade ${n} maná rojo.`); });
+L31_TWO['add {r} for each 1 life your opponents have lost this turn'] = [{ k: 'l54Neheb' }];
+function l54Line2(a, l) {
+  const t = l29T(l); const F = (re, k) => re.test(t) && l31Flag(a, k, true);
+  return F(/^whenever an opponent draws a card, you may pay \{1\}\. if you do, draw a card\.?$/, 'l54Eye')
+    || F(/^whenever a creature dies, if it had a -1\/-1 counter on it, put a -1\/-1 counter on target creature\.?$/, 'l54Blowfly')
+    || F(/^(?:flurry — )?whenever you cast your second spell each turn, put a rally counter on ~\. then create a 1\/1 white monk creature token with prowess for each rally counter on it\.?$/, 'l54Aligned')
+    || F(/^at the beginning of your end step, if a counter was put on ~ this turn, put a \+1\/\+1 counter on each other creature you control\.?$/, 'l54Wakka')
+    || F(/^at the beginning of the draw step of enchanted creature's controller, that player draws an additional card\.?$/, 'l54Auth')
+    || F(/^as ~ enters, remove all counters from all permanents\. ~ enters with a \+1\/\+1 counter on it for each counter removed this way\.?$/, 'l54Thief')
+    || F(/^as ~ enters, roll x d6\. it enters with a number of \+1\/\+1 counters on it equal to the total of those results\.?$/, 'l54Hydra');
+}
+{ const _el54c = eoeLine; eoeLine = function (a, l, PE) { try { if (l54Line2(a, l)) return true; } catch (e) { console.error('l54Line2', l, e); } return _el54c.apply(this, arguments); }; }
+
+/* ---------- fifth part: triggers on events the engine already has (a player loses, damage to a player, counters, tokens, attacks, activations, draws, leaving the battlefield) ---------- */
+const l54Has = k => permsAll().filter(x => AB(x)[k]);
+const l54Once = (x, k) => { const key = 'l54' + k; if (x[key] === G.turnsTaken) return false; x[key] = G.turnsTaken; return true; };
+{ const _sba54 = sba; sba = function () { const before = G ? G.p.map((q, i) => alive(i)) : []; const r = _sba54.apply(this, arguments);
+  try { if (G) { const lost = before.filter((a, i) => a && !alive(i)).length; if (lost) for (const x of l54Has('l54BloodT')) { addCounters(x, 5 * lost, 'p1', true); log(`${cn(x)} recibe ${5 * lost} contadores +1/+1 (un jugador ha perdido).`); } } } catch (e) { console.error('l54 sba', e); }
+  return r; }; }
+{ const _dp54 = damagePlayer; damagePlayer = function (s, n, src) { const r = _dp54.apply(this, arguments);
+  try { if (G && !G.over && n > 0 && G.p[s]) {
+    if (src && n >= 5) for (const x of l54Has('l54Dragonborn').filter(x => x.ctl === src.ctl)) { drawCards(x.ctl, 1); log(`${pn(x.ctl)} roba una carta (${D(x).name}).`); }
+    for (const x of l54Has('l54Droplet').filter(x => x.ctl === s)) { addCounters(x, n, 'charge', true); log(`${cn(x)} recibe ${n} contador${n === 1 ? '' : 'es'} de carga.`); }
+    for (const x of l54Has('l54Darien').filter(x => x.ctl === s)) trigger(x, parseEffects(`create ${n} 1/1 white soldier creature token${n === 1 ? '' : 's'}`));
+  } } catch (e) { console.error('l54 dmg', e); }
+  return r; }; }
+{ const _dd54 = dealDamage; dealDamage = function (c, n, src) { const r = _dd54.apply(this, arguments);
+  try { if (G && !G.over && c && n > 0 && src && AB(c).l54Spite && src.ctl !== c.ctl && alive(src.ctl)) runOpsAI([{ k: 'l54Spite', o: src.ctl, n }], { seat: c.ctl, src: c }); } catch (e) { console.error('l54 spite', e); }
+  return r; }; }
+l50Ch('l54Spite', o => `El rival pierde ${o.n} vidas salvo que sacrifique ${o.n} permanentes`, function* (s, op) { const o = op.o, n = op.n; const L = permsOf(o); const can = L.length >= n;
+  const i = can ? yield { t: 'ask', o, title: `Archfiend of Spite: ¿sacrificas ${n} permanentes o pierdes ${n} vidas?`, labels: [`Sacrificar ${n}`, `Perder ${n} vidas`], ai: () => (G.p[o].life - n > 8 || L.filter(x => x.token || value(x) <= 1).length < n ? 1 : 0) } : 1;
+  if (i === 0) { const got = (yield { t: 'pickN', o, list: L, n, title: `Elige ${n} permanentes para sacrificar`, ai: l => l.slice().sort((a, b) => value(a) - value(b)).slice(0, n) }) || []; for (const x of got) sacrifice(x); log(`${pn(o)} sacrifica ${got.length} permanente${got.length === 1 ? '' : 's'}.`); }
+  else { loseLife(o, n); log(`${pn(o)} pierde ${n} vidas.`, 'bad'); } });
+{ const _ac54c = addCounters; addCounters = function (c, n, kind) { const r = _ac54c.apply(this, arguments);
+  try { if (G && !G.over && c && c.zone === 'bf' && n > 0 && isCreature(c)) {
+    if (kind === 'p1') {
+      for (const x of l54Has('l54Simic').filter(x => x.ctl === c.ctl)) { _ac54c(x, n, 'growth', true); log(`${cn(x)} recibe ${n} contador${n === 1 ? '' : 'es'} de crecimiento.`); }
+      for (const x of l54Has('l54Shalai').filter(x => x.ctl === c.ctl)) trigger(x, parseEffects(`~ deals ${n} damage to target opponent`));
+      if (!G.l54Scale) for (const x of l54Has('l54Scale').filter(x => x.ctl === c.ctl && x !== c)) { G.l54Scale = true; try { addCounters(x, 1, 'p1', true); log(`${cn(x)} recibe un contador +1/+1.`); } finally { G.l54Scale = false; } }
+    }
+    if (kind === 'm1') for (const x of l54Has('l54Ool')) { if (c.ctl === x.ctl) { drawCards(x.ctl, 1); log(`${pn(x.ctl)} roba una carta (${D(x).name}).`); } else { loseLife(c.ctl, 1); log(`${pn(c.ctl)} pierde 1 vida (${D(x).name}).`); } }
+  } } catch (e) { console.error('l54 ctr', e); }
+  return r; }; }
+{ const _fe54b = fxEv; fxEv = function (ev, info) { const r = _fe54b.apply(this, arguments);
+  try { if (G && !G.over && info) {
+    if (ev === 'token') { for (const x of l54Has('l54Akim').filter(x => x.ctl === info.ctl)) if (l54Once(x, 'Akim')) trigger(x, parseEffects('create a 1/1 white bird creature token with flying'));
+      if (info.c && isCreature(info.c)) for (const x of l54Has('l54Staff').filter(x => x.ctl === info.ctl)) { addCounters(x, 1, 'story', true); log(`${cn(x)} recibe un contador de historia.`); } }
+    if (ev === 'cast' && info.c) { const c = info.c; const tl = D(c).type_line || '';
+      if (/\binstant\b/i.test(tl)) for (const x of l54Has('l54Lunar').filter(x => x.ctl === info.s)) trigger(x, parseEffects('you may pay {1}. if you do, draw a card'));
+      if (/\blegendary\b/i.test(tl)) for (const x of l54Has('l54Shanid').filter(x => x.ctl === info.s)) { drawCards(x.ctl, 1); loseLife(x.ctl, 1); log(`${pn(x.ctl)} roba una carta y pierde 1 vida (${D(x).name}).`); } }
+    if (ev === 'land' && info.c && /\blegendary\b/i.test(D(info.c).type_line || '')) for (const x of l54Has('l54Shanid').filter(x => x.ctl === info.ctl)) { drawCards(x.ctl, 1); loseLife(x.ctl, 1); log(`${pn(x.ctl)} roba una carta y pierde 1 vida (${D(x).name}).`); }
+    if (ev === 'activate' && info.c) { for (const x of l54Has('l54Mentor').filter(x => x.ctl !== info.ctl)) if (l54Once(x, 'Mentor')) trigger(x, parseEffects('create a 1/1 white zombie creature token'));
+      if (isType(info.c, 'artifact') && info.c.ctl === info.ctl) for (const x of l54Has('l54Aval').filter(x => x.ctl !== info.ctl)) { damagePlayer(info.ctl, 1, x); log(`${cn(x)} hace 1 de daño a ${pn(info.ctl)}.`, 'bad'); } }
+  } } catch (e) { console.error('l54 ev', e); }
+  return r; }; }
+{ const _fa54 = fxAttackers; fxAttackers = function (s, attacks) { const r = _fa54.apply(this, arguments);
+  try { if (G && !G.over && attacks && attacks.length) { const A = attacks.filter(a => G.cards[a.id] && G.cards[a.id].zone === 'bf'); const at = d => A.filter(a => a.to === d);
+    for (const x of l54Has('l54Ross').filter(x => x.ctl !== s && at(x.ctl).length >= 2)) { drawCards(x.ctl, 1); log(`${pn(x.ctl)} roba una carta (${D(x).name}).`); }
+    for (const x of l54Has('l54Tomik').filter(x => x.ctl !== s && at(x.ctl).length >= 2)) { loseLife(s, 3); drawCards(x.ctl, 1); log(`${pn(s)} pierde 3 vidas y ${pn(x.ctl)} roba una carta (${D(x).name}).`); }
+    for (const x of l54Has('l54Kara').filter(x => x.ctl !== s)) for (const d of [...new Set(A.map(a => a.to))].filter(d => d !== x.ctl)) { drawCards(x.ctl, 1); loseLife(x.ctl, 1); drawCards(s, 1); loseLife(s, 1); log(`${pn(x.ctl)} y ${pn(s)} roban una carta y pierden 1 vida (${D(x).name}).`); }
+    for (const x of l54Has('l54Lulu').filter(x => x.ctl !== s && at(x.ctl).length)) runOpsAI([{ k: 'l54Lulu', ids: at(x.ctl).map(a => a.id) }], { seat: x.ctl, src: x });
+    for (const x of l54Has('l54Mbaku')) for (const a of A.filter(a => a.to !== x.ctl && oppsOf(x.ctl).includes(a.to) && G.p[a.to].monarch)) { const c = G.cards[a.id]; c.tp = (c.tp || 0) + 1; c.tt = (c.tt || 0) + 1; (c.tkw ||= []).push('trample'); log(`${cn(c)} obtiene +1/+1 y arrollar (${D(x).name}).`); }
+    for (const x of l54Has('l54Lens').filter(x => x.att != null && A.some(a => a.id === x.att) && A.length >= 2)) { drawCards(x.ctl, 1); log(`${pn(x.ctl)} roba una carta (${D(x).name}).`); }
+    recomputeMods();
+  } } catch (e) { console.error('l54 atk', e); }
+  return r; }; }
+l50Ch('l54Lulu', 'Poner un contador de aturdimiento en una criatura que te ataca', function* (s, op) { const L = op.ids.map(id => G.cards[id]).filter(c => c && c.zone === 'bf'); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige la criatura que te ataca', ai: l => bestBy(l, c => P(c) * 2 + value(c)) }; if (!c) return; addCounters(c, 1, 'stun', true); log(`${cn(c)} recibe un contador de aturdimiento.`); });
+{ const _mc54c = moveCard; moveCard = function (c, to) { const from = c && c.zone; const wasBf = from === 'bf'; const ctl = c && c.ctl; const wasCre = wasBf && isCreature(c); const wasArt = wasBf && isType(c, 'artifact');
+  const auras = wasCre ? permsAll().filter(a => a.att === c.id && isType(a, 'aura')) : [];
+  const r = _mc54c.apply(this, arguments);
+  try { if (G && !G.over && c && wasBf && c.zone !== 'bf') {
+    if (wasArt && !c.token && c.zone === 'gy') for (const x of l54Has('l54Farid').filter(x => x.ctl === ctl)) { makeToken(ctl, { name: 'Scrap', type: 'Token Artifact — Scrap' }); log(`${pn(ctl)} crea una ficha de artefacto Scrap (${D(x).name}).`); }
+    if (wasCre && c.zone === 'gy' && auras.length) for (const x of l54Has('l54Eidolon')) { const n = auras.filter(a => a.ctl === x.ctl).length; if (n) { drawCards(x.ctl, n); log(`${pn(x.ctl)} roba ${n} carta${n === 1 ? '' : 's'} (${D(x).name}).`); } }
+    if (wasArt) for (const x of l54Has('l54Anvil').filter(x => x.ctl === ctl && G.active === ctl)) if (l54Once(x, 'Anvil')) trigger(x, parseEffects('create a 1/1 colorless construct artifact creature token'));
+    if (wasCre) for (const x of l54Has('l54Sally').filter(x => x.ctl === ctl && x !== c)) if (l54Once(x, 'Sally')) trigger(x, parseEffects('investigate'));
+  }
+  if (G && !G.over && c && !wasBf && c.zone === 'bf' && c.isCmd) for (const x of l54Has('l54Nakia').filter(x => x.ctl === c.ctl)) runOpsAI(parseEffects('you become the monarch'), { seat: x.ctl, src: x });
+  } catch (e) { console.error('l54 move c', e); }
+  return r; }; }
+{ const _dc54b = drawCards; drawCards = function (s) { const h0 = G && G.p[s] ? G.p[s].hand.length : 0; const r = _dc54b.apply(this, arguments);
+  try { if (G && !G.over && G.p[s]) { const p = G.p[s]; const got = Math.max(0, p.hand.length - h0); if (got) { if (p.l54DT !== G.turnsTaken) { p.l54DT = G.turnsTaken; p.l54DN = 0; } const b = p.l54DN; p.l54DN += got;
+    if (b < 5 && p.l54DN >= 5) for (const x of l54Has('l54Alandra').filter(x => x.ctl === s)) { const X = p.hand.length; for (const c of permsOf(s).filter(c => c === x || (isCreature(c) && l42Typ(c, 'drake')))) { c.tp = (c.tp || 0) + X; c.tt = (c.tt || 0) + X; } recomputeMods(); log(`${cn(x)} y tus Dracos obtienen +${X}/+${X}.`); } } } } catch (e) { console.error('l54 draw5', e); }
+  return r; }; }
+function l54Line3(a, l) {
+  const t = l29T(l).replace(/\.$/, ''); const F = (re, k) => re.test(t) && l31Flag(a, k, true);
+  return F(/^whenever a player loses the game, put five \+1\/\+1 counters on ~$/, 'l54BloodT')
+    || F(/^whenever a source you control deals 5 or more damage to a player, draw a card$/, 'l54Dragonborn')
+    || F(/^whenever you're dealt damage, put that many charge counters on ~$/, 'l54Droplet')
+    || F(/^whenever you're dealt damage, you may create that many 1\/1 white soldier creature tokens$/, 'l54Darien')
+    || F(/^whenever a source an opponent controls deals damage to ~, that source's controller loses that much life unless they sacrifice that many permanents$/, 'l54Spite')
+    || F(/^whenever one or more \+1\/\+1 counters are put on a creature you control, put that many growth counters on ~$/, 'l54Simic')
+    || F(/^whenever one or more \+1\/\+1 counters are put on a creature you control, ~ deals that much damage to target opponent$/, 'l54Shalai')
+    || F(/^whenever one or more \+1\/\+1 counters are put on another creature you control, you may put a \+1\/\+1 counter on ~$/, 'l54Scale')
+    || F(/^whenever one or more -1\/-1 counters are put on a creature, draw a card if you control that creature\. if you don't control it, its controller loses 1 life$/, 'l54Ool')
+    || F(/^whenever you create one or more tokens for the first time each turn, create a 1\/1 white bird creature token with flying$/, 'l54Akim')
+    || F(/^whenever you create one or more creature tokens, put a story counter on ~$/, 'l54Staff')
+    || F(/^whenever you cast an instant spell, you may pay \{1\}\. if you do, draw a card$/, 'l54Lunar')
+    || F(/^whenever you play a legendary land or cast a legendary spell, you draw a card and you lose 1 life$/, 'l54Shanid')
+    || F(/^whenever an opponent activates an ability of a permanent that isn't a mana ability, you create a 1\/1 white zombie creature token\. this ability triggers only once each turn$/, 'l54Mentor')
+    || F(/^whenever an opponent activates an ability of an artifact they control, ~ deals 1 damage to that player$/, 'l54Aval')
+    || F(/^whenever an opponent attacks you with two or more creatures, draw a card$/, 'l54Ross')
+    || F(/^whenever an opponent attacks with creatures, if two or more of those creatures are attacking you and\/or planeswalkers you control, that opponent loses 3 life and you draw a card$/, 'l54Tomik')
+    || F(/^whenever an opponent attacks another one of your opponents, you and the attacking player each draw a card and lose 1 life$/, 'l54Kara')
+    || F(/^whenever an opponent attacks you, choose target creature attacking you\. put a stun counter on that creature$/, 'l54Lulu')
+    || F(/^whenever a creature attacks one of your opponents, if that player is the monarch, that creature gets \+1\/\+1 and gains trample until end of turn$/, 'l54Mbaku')
+    || F(/^whenever equipped creature and at least one other creature attack, draw a card$/, 'l54Lens')
+    || F(/^whenever a nontoken artifact you control is put into a graveyard from the battlefield, create a colorless artifact token named scrap$/, 'l54Farid')
+    || F(/^whenever an enchanted creature dies, draw a card for each aura you controlled that was attached to it$/, 'l54Eidolon')
+    || F(/^whenever one or more artifacts you control leave the battlefield during your turn, create a 1\/1 colorless construct artifact creature token\. this ability triggers only once each turn$/, 'l54Anvil')
+    || F(/^whenever one or more other creatures you control leave the battlefield, investigate\. this ability triggers only once each turn$/, 'l54Sally')
+    || F(/^whenever your commander enters, you become the monarch$/, 'l54Nakia')
+    || F(/^whenever you draw your fifth card each turn, ~ and drakes you control each get \+x\/\+x until end of turn, where x is the number of cards in your hand$/, 'l54Alandra');
+}
+{ const _el54d = eoeLine; eoeLine = function (a, l, PE) { try { if (l54Line3(a, l)) return true; } catch (e) { console.error('l54Line3', l, e); } return _el54d.apply(this, arguments); }; }
+
+/* ---------- sixth part: surveil and investigate triggers, more activated abilities ---------- */
+const l54Surv = s => { try { if (!G || G.over) return; for (const x of l54Has('l54Spybug').filter(x => x.ctl === s)) { addCounters(x, 1, 'p1', true); log(`${cn(x)} recibe un contador +1/+1.`); }
+  for (const x of l54Has('l54Snitch').filter(x => x.ctl === s)) if (l54Once(x, 'Snitch')) { for (const o of oppsOf(s)) if (alive(o)) damagePlayer(o, 1, x); gainLife(s, 1); log(`${cn(x)} hace 1 de daño a cada oponente y ${pn(s)} gana 1 vida.`); }
+  for (const x of l54Has('l54Disinfo').filter(x => x.ctl === s)) { moveCard(x, 'hand'); log(`${cn(x)} vuelve a la mano de su propietario.`); } } catch (e) { console.error('l54 surveil', e); } };
+{ const _bs54 = botScry; botScry = function (s, n, surveil) { const r = _bs54.apply(this, arguments); if (surveil) l54Surv(s); return r; }; }
+{ const _ps54 = pickScry; pickScry = async function (s, n, surveil) { const r = __R(ME, G, await _ps54.apply(this, arguments)); if (surveil) l54Surv(s); return r; }; }
+{ const _ic54 = XOPS.avClue; XOPS.avClue = function (op, ctx) { const r = _ic54.apply(this, arguments); try { if (G && !G.over && ctx && !ctx.l54Erd) for (const x of l54Has('l54Erdwal').filter(x => x.ctl === ctx.seat)) if (l54Once(x, 'Erdwal')) { log(`${cn(x)}: ${pn(ctx.seat)} investiga otra vez.`); _ic54.call(this, { k: 'avClue', n: 1 }, Object.assign({}, ctx, { l54Erd: true })); } } catch (e) { console.error('l54 erdwal', e); } return r; }; }
+Object.assign(l31Cost, {
+  l54Heart: { es: () => 'sacrificar esta carta y trece fichas de Sangre', l: (c, s, src) => (src && src.zone === 'bf' && permsOf(s).filter(x => D(x).name === 'Blood' && x.token).length >= 13 ? [src] : []), n: () => 1, go: (c, x) => { const s = x.ctl; for (const b of permsOf(s).filter(y => D(y).name === 'Blood' && y.token).slice(0, 13)) sacrifice(b); sacrifice(x); log(`${pn(s)} sacrifica ${D(x).name} y trece fichas de Sangre.`); } }
+});
+{ const _cp54c = l29CostP; l29CostP = function (t) { const r = _cp54c.apply(this, arguments); if (r) return r;
+  if (t === 'sacrifice an eldrazi scion') return { k: 'l54SacN', n: 1, es: 'Vástago Eldrazi', f: x => isCreature(x) && l42Typ(x, 'scion') };
+  if (t === 'sacrifice ~ and thirteen blood tokens') return { k: 'l54Heart' };
+  return null; }; }
+l50Simple('l54Do3', o => o.desc, (op, ctx) => { const s = ctx.seat; const src = l54Src(ctx);
+  switch (op.kind) {
+    case 'danse': { const L = permsOf(s).filter(c => isCreature(c) && (isType(c, 'artifact') || l42Typ(c, 'human'))); for (const c of L) (c.tkw ||= []).push('indestructible'); recomputeMods(); log(`${L.length} criatura${L.length === 1 ? '' : 's'} de ${pn(s)} gana${L.length === 1 ? '' : 'n'} indestructible hasta el final del turno.`); break; }
+    case 'tree': { if (!src || src.zone !== 'bf') return; const life = G.p[s].life, t = T(src); src.setBase = [P(src) - (src.tp || 0), life]; const d = t - life; if (d > 0) gainLife(s, d); else if (d < 0) loseLife(s, -d); recomputeMods(); log(`${pn(s)} intercambia su vida (${life}) con la resistencia de ${cn(src)} (${t}).`); sba(); break; }
+    case 'luck': { const X = permsOf(s).filter(x => /\bbobblehead\b/i.test(D(x).type_line || '')).length; const R = []; for (let i = 0; i < X; i++) R.push(1 + Math.floor(rnd() * 6)); const ev = R.filter(r => r % 2 === 0).length; log(`${pn(s)} tira ${X} dado${X === 1 ? '' : 's'}: ${R.join(', ') || '—'}.`); for (let i = 0; i < ev; i++) { const tk = makeToken(s, { name: 'Treasure', type: 'Token Artifact — Treasure' }); if (tk) tk.tapped = true; } if (ev) log(`${pn(s)} crea ${ev} Tesoro${ev === 1 ? '' : 's'} girado${ev === 1 ? '' : 's'}.`); if (R.filter(r => r === 6).length === 7) XOPS.fxWin({ k: 'fxWin' }, ctx); break; }
+  }
+});
+l50Ch('l54Pick3', o => o.desc, function* (s, op, ctx) {
+  switch (op.kind) {
+    case 'proteus': { const L = permsAll().filter(c => isCreature(c) && !l27Hexp(c, s)); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige la criatura que va al fondo de la biblioteca', ai: l => bestBy(l.filter(c => c.ctl !== s), value) || bestBy(l, c => -value(c)) }; if (!c) return; const o = c.owner, ctl = c.ctl; moveCard(c, 'lib'); const p = G.p[o]; const i = p.lib.indexOf(c.id); if (i >= 0) { p.lib.splice(i, 1); p.lib.push(c.id); } log(`${cn(c)} va al fondo de la biblioteca de ${pn(o)}.`);
+      const q = G.p[ctl]; const seen = []; let hit = null; while (q.lib.length) { const z = G.cards[q.lib.shift()]; seen.push(z); if (isCreatureCard(z)) { hit = z; break; } } for (const z of shuffle(seen.filter(z => z !== hit))) q.lib.push(z.id); if (hit) { hit.zone = 'lib'; q.lib.unshift(hit.id); moveCard(hit, 'bf', { ctl }); log(`${pn(ctl)} revela cartas hasta ${cn(hit)} y la pone en el campo.`); } break; }
+    case 'rift': { const L = permsAll().filter(c => (isCreature(c) || isType(c, 'artifact') || isPW(c)) && !l27Hexp(c, s)); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige el artefacto, criatura o planeswalker', ai: l => bestBy(l.filter(c => c.ctl !== s), value) || null }; if (!c) return; const r = 1 + Math.floor(rnd() * 10); const o = c.owner; moveCard(c, 'lib'); const p = G.p[o]; const i = p.lib.indexOf(c.id); if (i >= 0) p.lib.splice(i, 1); p.lib.splice(Math.min(r, p.lib.length), 0, c.id); log(`${pn(s)} saca un ${r}: ${cn(c)} va a la biblioteca de ${pn(o)} debajo de las ${r} primeras cartas.`); break; }
+  }
+});
+Object.assign(L31_TWO, {
+  "each creature you control that's an artifact or human gains indestructible until end of turn": [{ k: 'l54Do3', kind: 'danse', desc: 'Tus criaturas artefacto o Humano ganan indestructible' }],
+  "exchange your life total with ~'s toughness": [{ k: 'l54Do3', kind: 'tree', desc: 'Intercambiar tu vida con su resistencia' }],
+  'roll x six-sided dice, where x is the number of bobbleheads you control. create a tapped treasure token for each even result. if you rolled 6 exactly seven times, you win the game': [{ k: 'l54Do3', kind: 'luck', desc: 'Tirar un dado por cada Bobblehead: un Tesoro girado por cada par' }],
+  "put target creature on the bottom of its owner's library. that creature's controller reveals cards from the top of their library until they reveal a creature card. the player puts that card onto the battlefield and the rest on the bottom of their library in a random order": [{ k: 'l54Pick3', kind: 'proteus', desc: 'Una criatura al fondo de la biblioteca; su controlador revela hasta otra criatura y la pone en el campo' }],
+  "roll a d10. put target artifact, creature, or planeswalker into its owner's library just beneath the top x cards of that library, where x is the result": [{ k: 'l54Pick3', kind: 'rift', desc: 'Tirar un d10 y meter el permanente en la biblioteca debajo de X cartas' }]
+});
+function l54Line4(a, l) {
+  const t = l29T(l).replace(/\.$/, ''); const F = (re, k) => re.test(t) && l31Flag(a, k, true);
+  return F(/^whenever you surveil, put a \+1\/\+1 counter on ~$/, 'l54Spybug')
+    || F(/^whenever you surveil for the first time each turn, ~ deals 1 damage to each opponent and you gain 1 life$/, 'l54Snitch')
+    || F(/^whenever you surveil, return ~ to its owner's hand$/, 'l54Disinfo')
+    || F(/^whenever you investigate for the first time each turn, investigate an additional time$/, 'l54Erdwal');
+}
+{ const _el54e = eoeLine; eoeLine = function (a, l, PE) { try { if (l54Line4(a, l)) return true; } catch (e) { console.error('l54Line4', l, e); } return _el54e.apply(this, arguments); }; }
+
+/* ---------- seventh part: saga chapters and «reveal until» spells ---------- */
+l50Ch('l54Pick4', o => o.desc, function* (s, op, ctx) { const p = G.p[s];
+  switch (op.kind) {
+    case 'mending': { const L = l54Gy(s, isLand); for (const c of L) moveCard(c, 'bf', { ctl: s }); const rest = G.p[s].gy.slice(); for (const id of rest) { const c = G.cards[id]; c.zone = 'lib'; } p.gy = []; p.lib.push(...rest); shuffle(p.lib); log(`${pn(s)} devuelve ${L.length} tierra${L.length === 1 ? '' : 's'} al campo y baraja su cementerio en su biblioteca.`); break; }
+    case 'songbirds': { const seen = []; let hit = null; while (p.lib.length) { const c = G.cards[p.lib.shift()]; if (/\baura\b/i.test(D(c).type_line || '')) { hit = c; break; } seen.push(c); } for (const c of shuffle(seen)) p.lib.push(c.id); if (!hit) { log(`${pn(s)} no encuentra ningún Aura.`); return; } hit.zone = 'lib'; p.lib.unshift(hit.id); const i = yield { t: 'ask', o: s, title: `¿Pones ${D(hit).name} en el campo de batalla? (si no, a tu mano)`, labels: ['Al campo', 'A la mano'], ai: () => (permsAll().some(isCreature) ? 0 : 1) }; if (i === 0) moveCard(hit, 'bf', { ctl: s }); else moveCard(hit, 'hand'); log(`${pn(s)} pone ${cn(hit)} ${i === 0 ? 'en el campo' : 'en su mano'}.`); break; }
+    case 'stick': { const X = l50Xv(ctx); const seen = []; let got = 0; while (p.lib.length && got < X) { const c = G.cards[p.lib.shift()]; seen.push(c); if (isCreatureCard(c)) got++; } const cre = seen.filter(isCreatureCard); for (const c of cre) { c.zone = 'lib'; p.lib.unshift(c.id); moveCard(c, 'gy'); } for (const c of shuffle(seen.filter(c => !isCreatureCard(c)))) p.lib.push(c.id); log(`${pn(s)} revela ${seen.length} cartas y pone ${cre.length} criatura${cre.length === 1 ? '' : 's'} en su cementerio.`); break; }
+    case 'blink': { const L = permsAll().filter(c => isCreature(c) && !l27Hexp(c, s)); if (!L.length) return; const c = yield { t: 'pick', o: s, list: L, title: 'Elige la criatura que se baraja en la biblioteca de su propietario', ai: l => bestBy(l.filter(c => c.ctl !== s), value) || null }; if (!c) return; const o = c.owner; moveCard(c, 'lib'); shuffle(G.p[o].lib); log(`${pn(o)} baraja ${cn(c)} en su biblioteca e investiga.`); runOpsAI(parseEffects('investigate'), { seat: o, src: l54Src(ctx) }); break; }
+    case 'niko': { const L = l54Gy(s, c => /\bforetell\b/i.test(D(c).oracle_text || '')); if (!L.length) { log('No hay cartas con presagiar en tu cementerio.'); return; } const c = yield { t: 'pick', o: s, list: L, title: 'Elige la carta con presagiar', ai: l => bestBy(l, value) }; if (c) { moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(s)}.`); } break; }
+    case 'valefor': { for (const o of oppsOf(s).filter(alive)) { const L = permsOf(o).filter(isCreature); if (!L.length) continue; const mx = Math.max(...L.map(c => D(c).cmc || 0)); const top = L.filter(c => (D(c).cmc || 0) === mx); const c = top.length === 1 ? top[0] : yield { t: 'pick', o, list: top, title: 'Elige tu criatura de mayor valor de maná que vuelve a la mano', ai: l => bestBy(l, c => -value(c)) }; if (c) { moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); } } break; }
+  }
+});
+Object.assign(L31_TWO, {
+  'return all land cards from your graveyard to the battlefield, then shuffle your graveyard into your library': [{ k: 'l54Pick4', kind: 'mending', desc: 'Devolver todas las tierras del cementerio al campo y barajar el cementerio en la biblioteca' }],
+  "reveal cards from the top of your library until you reveal an aura card. you may put that card onto the battlefield. if you don't, put it into your hand. put the rest on the bottom of your library in a random order": [{ k: 'l54Pick4', kind: 'songbirds', desc: 'Revelar hasta un Aura: al campo o a la mano' }],
+  'reveal cards from the top of your library until you reveal x creature cards. put all creature cards revealed this way into your graveyard, then put the rest on the bottom of your library in a random order': [{ k: 'l54Pick4', kind: 'stick', desc: 'Revelar hasta X criaturas y ponerlas en el cementerio' }],
+  'choose target creature. its owner shuffles it into their library, then investigates': [{ k: 'l54Pick4', kind: 'blink', desc: 'Barajar una criatura en la biblioteca de su propietario, que investiga' }],
+  'return target card with foretell from your graveyard to your hand': [{ k: 'l54Pick4', kind: 'niko', desc: 'Devolver a tu mano una carta con presagiar' }],
+  "sonic wings — each opponent chooses a creature with the greatest mana value among creatures they control. return those creatures to their owners' hands": [{ k: 'l54Pick4', kind: 'valefor', desc: 'Cada oponente devuelve a la mano su criatura de mayor valor de maná' }],
+  "each opponent chooses a creature with the greatest mana value among creatures they control. return those creatures to their owners' hands": [{ k: 'l54Pick4', kind: 'valefor', desc: 'Cada oponente devuelve a la mano su criatura de mayor valor de maná' }]
+});
+{ const k = "put target creature on the bottom of its owner's library. that creature's controller reveals cards from the top of their library until they reveal a creature card. the player puts that card onto the battlefield and the rest on the bottom of their library in a random order"; L31_TWO[k + '. activate only as a sorcery'] = L31_TWO[k]; }
+l50Ch('l54Genesis', 'Revelar las X primeras y poner un permanente de valor X o menos en el campo', function* (s, op, ctx) { const X = l50Xv(ctx); const p = G.p[s]; const top = p.lib.slice(0, X).map(id => G.cards[id]); if (!top.length) return; const ok = top.filter(c => isPermDef(D(c)) && !isLand(c) && (D(c).cmc || 0) <= X);
+  log(`${pn(s)} revela ${top.length} carta${top.length === 1 ? '' : 's'}.`); const c = ok.length ? yield { t: 'pick', o: s, list: ok, may: true, title: 'Elige el permanente que pones en el campo', ai: l => bestBy(l, value) } : null; if (c) moveCard(c, 'bf', { ctl: s }); shuffle(p.lib); });
+L31_TWO['reveal the top x cards of your library. you may put a nonland permanent card with mana value x or less from among them onto the battlefield. then shuffle the rest into your library'] = [{ k: 'l54Genesis' }];
+{ const _fe54c = fxEv; fxEv = function (ev, info) { const r = _fe54c.apply(this, arguments);
+  try { if (G && !G.over && ev === 'l29dmg' && info && info.cmb && info.c && isCreature(info.c) && ['kraken', 'leviathan', 'octopus', 'serpent'].some(t => l42Typ(info.c, t))) for (const x of l54Has('l54Kraken').filter(x => x.ctl === info.c.ctl)) trigger(x, parseEffects('create a 9/9 blue kraken creature token')); } catch (e) { console.error('l54 kraken', e); }
+  return r; }; }
+{ const _el54f = eoeLine; eoeLine = function (a, l, PE) { try { if (/^whenever a kraken, leviathan, octopus, or serpent you control deals combat damage to a player, create a 9\/9 blue kraken creature token\.?$/.test(l29T(l)) && l31Flag(a, 'l54Kraken', true)) return true; } catch (e) { console.error(e); } return _el54f.apply(this, arguments); }; }
 </script>
 
 <script src="/config.js"></script>

@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **54**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «54» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **55**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «54» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -91,6 +91,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 51 | Precons, las cartas «fáciles»: daño o vidas según la criatura o el artefacto sacrificado (Brion Stoutarm, Bosh, Ghoulcaller Gisa, Disciple of Griselbrand, Korozda Guildmage, Dina), reducciones e impuestos de coste (Warden of Evos Isle, Sage of the Beyond, Shadow in the Warp, Aura of Silence), bonificaciones por tipo (Death Baron, Mist Dancer, Favorable Winds, Day of Destiny), Elspeth Tirel, Mayael, Adarkar Valkyrie, Fecundity, Memory Erosion, Mage Slayer y unas 60 más. Precons que fallan: 2.184 a **2.101** (83 cartas, 0 regresiones). Muchas de las «fáciles» que quedan necesitan reglas grandes (copias, cambio de control, cascada, viajar en el tiempo). |
 | 52 | Precons, tercera tanda grande (146 cartas, una frase cada una): fichas giradas y de Vibranium, fichas y contadores según la partida, efectos para cada jugador (Veteran Explorer, Tectonic Hellion, Arbiter of Knollridge, Bellowing Mauler), las Puertas que eligen color, devolver cartas del cementerio con límites (Entreat the Dead, Reunion of the House), costes que bajan según la partida (Metalwork Colossus, Licia, Octavia), disparos al cambiar de zona (Kothophed, Soulherder, Vela), mantenimiento y paso final (Ghirapur Orrery, Queen Marchesa, Biovisionary), el grupo (party) y más. Precons que fallan: 2.101 a **1.955** (0 regresiones). |
 | 53 | Precons, cuarta tanda grande (85 cartas): hechizos cuyo texto entero no se leía (Death Grasp, Rush of Knowledge, Wave Goodbye, Celestial Judgment, Incite Rebellion, Reckless Endeavor, From the Ashes…), encantamientos de mantenimiento y paso final (Price of Knowledge, Fevered Visions, Well of Ideas, Endless Ranks of the Dead), más doblado de daño (Dictate of the Twin Gods, Angrath's Marauders, Fiendish Duo, Gratuitous Violence, Thor +1), límites de ataque por defensor (Crawlspace, Judoon), Gorma, Brago, Lurking Predators, Myth Unbound y Arcane Melee. Arregla también Queen Marchesa (tanda 52 miraba mal quién es el monarca). Precons que fallan: 1.955 a **1.870** (0 regresiones). |
+| 54 | Precons, quinta tanda grande (100 cartas): costes nuevos de habilidades (quitar un contador de un permanente tuyo, descartar tu mano, sacrificar dos o tres permanentes, X que no es maná: sacrificar X Tesoros, exiliar X cartas, girar X Caballeros, quitar todos los contadores), efectos de habilidades que eran a mano (Fain, Tariel, Bag of Tricks, Ashling the Pilgrim, Dragon Whelp, Slate of Ancestry, Keskit…), disparos con eventos que ya existían (Simic Ascendancy, Shalai and Hallar, Archfiend of Spite, Tomik, Karazikar, Lulu, Blood Tyrant, Alandra, Dimir Spybug, Erdwal Illuminator, Mind's Eye…), sagas y hechizos de «revela hasta» (The Mending of Dominaria, Songbirds' Blessing, Old Stickfingers). También arregla en la tanda 52 la vuelta del cementerio con «hasta» y fuerza total 0. Fallan 1.870 → 1.770. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 
@@ -98,7 +99,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 - Del top 1.000 de EDHREC fallan **88**; del top 5.000, **1.462**.
 - Planeswalkers enteros: 114 de 320; quedan 260 habilidades de lealtad que se resuelven a mano.
 - Mazos `CDH`: de sus 725 cartas distintas, **35** aún tienen algo sin reconocer.
-- Precons (`PRECON_CATALOG`, 178 mazos): de sus 6.583 cartas distintas, **1.870** aún tienen algo sin automatizar (tras la tanda 53).
+- Precons (`PRECON_CATALOG`, 178 mazos): de sus 6.583 cartas distintas, **1.770** aún tienen algo sin automatizar (tras la tanda 54).
 
 No publiques porcentajes de cobertura sin haberlos medido.
 
