@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 16-12-2026, tras la **tanda 42** (commit `4bdf580`).
+Última actualización: 16-12-2026, tras la **tanda 43** (catálogo de precons oficiales).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **43**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «43» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **44**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «44» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -41,7 +41,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 | Voz | `server/voice.js` | WebRTC. |
 | Catálogo | `server/rules-catalog.mjs` | Descarga cada día las cartas Oracle de Scryfall (refresca los textos de los mazos) y el reglamento oficial (solo se guarda). |
 | Motor nativo nuevo | `server/engine/*.mjs` | Experimental, **no se usa**. No conectarlo sin que lo pidan. |
-| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **291** y pasan todas. |
+| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **295** y pasan todas. |
 | Planes del motor | `docs/rules-engine-migration.md`, `docs/migration-status.md` | Reglas grandes que faltan (capas, reemplazos…). |
 
 Detalles del modo servidor y de las convenciones del motor: ver `CLAUDE.md`.
@@ -62,6 +62,10 @@ Para añadir un mazo: una línea más en `PRESET_DECKS` con `id` único (`p-…`
 La prueba `tests/new-decks-tanda35.test.mjs` comprueba a qué apartado va cada `id`: si creas un apartado nuevo, actualízala.
 Para quitar un mazo de las instalaciones ya existentes se usa `RETIRED_PRESETS`.
 
+### Precons oficiales (`PRECON_CATALOG`, tanda 43)
+
+Aparte de `PRESET_DECKS` hay un catálogo de **178 precons oficiales de Commander** (2011-2026, uno por producto, sin ediciones de coleccionista, *Commander Anthology* ni mazos de Magic Online), en el bloque de la tanda 43 al final del script. **No se instalan solos**: cada jugador añade los que quiera desde «Mazos e importar» → «Precons oficiales de Commander», y van al apartado `Precons · <producto>`. Las listas salen de [Westly/CommanderPrecons](https://github.com/Westly/CommanderPrecons) (decklists de Wizards en Moxfield). Para añadir uno nuevo: una línea más en `PRECON_CATALOG` con `id` único (`pc-…`), `name`, `set`, `year` y `text` (mismo formato que arriba); `tests/precons-tanda43.test.mjs` cuenta cuántos hay, así que actualiza el número.
+
 ## 4. En qué punto estamos
 
 Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script de `app/index.html` que empieza por
@@ -76,6 +80,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 40 | «Vista tabletop» opcional (4 tapetes, zoom…), desactivada por defecto. |
 | 41 | Las cartas más jugadas en Commander (top 1.000 de EDHREC) que fallaban y los planeswalkers: costes alternativos (Force of Negation, Snuff Out…), pactos, emblemas, tutores, Seedborn Muse, Howling Mine, dioses de devoción, criaturas que se transforman en planeswalker… |
 | 42 | Apartado `CDH` con 12 mazos y 45 cartas de esos mazos (Kaalia, eminencia de Edgar Markov y The Ur-Dragon, Vivi, Y'shtola, Giada, Pantlaza, Kiki-Jiki, Coat of Arms, Tiamat…). |
+| 43 | Catálogo de 178 precons oficiales de Commander que cada jugador añade a sus mazos con un botón. No toca el motor de reglas: sus cartas no automatizadas se ven con «Comprobar cartas». |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 

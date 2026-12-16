@@ -11,6 +11,7 @@ Actualmente lo alojamos en una **Raspberry Pi 5 con Docker**. Se accede mediante
 - **Hasta cuatro jugadores humanos** desde distintas casas, en una misma mesa. Los asientos libres pueden ocuparse con bots.
 - **Partidas de Commander** con un motor de reglas JavaScript propio, automatización de los efectos compatibles, turnos, combate, decisiones individuales y registro de la partida.
 - **Importación y selección de mazos**, con información de cartas obtenida mediante **Scryfall** y actualización automática del catálogo Oracle.
+- **Catálogo de 178 precons oficiales de Commander** (2011-2026) que cada jugador puede añadir a sus mazos con un clic.
 - **Chat de voz opcional** dentro del juego: unirse, silenciar el micrófono y salir del canal. Usa WebRTC y requiere permiso de micrófono.
 - **Servidor centralizado** con Node.js, WebSockets y un motor de juego ejecutado en Chromium dentro de Docker.
 - **Guardado de puntos de recuperación** de la partida. No garantiza restaurar cada acción si se produce un apagado inesperado.
@@ -18,7 +19,45 @@ Actualmente lo alojamos en una **Raspberry Pi 5 con Docker**. Se accede mediante
 
 > **Estado del proyecto:** la interfaz y el motor funcionan, pero todavía faltan pruebas completas con varios jugadores reales, recuperación ante fallos y endurecimiento de la seguridad. El chat de voz puede necesitar un servidor TURN para algunas redes.
 
-## 🆕 Últimas novedades — 26 de noviembre de 2026
+## 🆕 Últimas novedades — 16 de diciembre de 2026
+
+### Precons oficiales de Commander
+
+La app incluye ahora un catálogo con **178 mazos preconstruidos oficiales de Commander**, de *Commander 2011* a *Star Trek Commander* (noviembre de 2026), agrupados en 52 productos.
+
+| Qué | Cómo funciona |
+| --- | --- |
+| Dónde | **«Mazos e importar» → «Precons oficiales de Commander»**. Eliges un precon de la lista (ordenada por colección y año) y pulsas **«Añadir a mis mazos»**. |
+| Instalación | **No se instalan solos**: cada jugador añade solo los que quiera, para no llenar el almacenamiento del navegador ni hacer miles de consultas a Scryfall. Necesita conexión con Scryfall (o la base local de cartas). |
+| Organización | Cada precon añadido aparece en su propia carpeta, por ejemplo «📁 Precons · Commander 2013», en la lista de mazos y en el selector de cada asiento. Los ya añadidos salen marcados con ✓. |
+| Duplicados | Una sola versión de cada precon: no se incluyen las ediciones de coleccionista (Warhammer 40,000, Modern Horizons 3, Final Fantasy, Marvel y Star Trek), las reediciones de *Commander Anthology* ni los mazos temáticos de Magic Online. Si ya tienes un mazo casi idéntico (mismo comandante y al menos un 90 % de las cartas), no se duplica. |
+| Fuente | Listas publicadas por Wizards of the Coast en Moxfield, recopiladas en [Westly/CommanderPrecons](https://github.com/Westly/CommanderPrecons) (actualizado el 13 de diciembre de 2026). Puede faltar algún producto muy reciente o poco habitual. |
+| Limitaciones | Los precons pasan por el mismo motor que el resto de mazos: algunas cartas pueden no estar automatizadas todavía. Usa **«Comprobar cartas»** para ver cuáles. Los bots del servidor solo usan los mazos que se instalan automáticamente, no los del catálogo. |
+
+<details>
+<summary>Productos incluidos (52)</summary>
+
+| Año | Productos (número de mazos) |
+| --- | --- |
+| 2011 | Commander 2011 (5) |
+| 2013 | Commander 2013 (5) |
+| 2014 | Commander 2014 (5) |
+| 2015 | Commander 2015 (5) |
+| 2016 | Commander 2016 (5) |
+| 2017 | Commander 2017 (4) |
+| 2018 | Commander 2018 (4) |
+| 2019 | Commander 2019 (4) |
+| 2020 | Commander 2020 (5), Zendikar Rising Commander (2), Commander Legends (2) |
+| 2021 | Kaldheim Commander (2), Commander 2021 (5), Adventures in the Forgotten Realms Commander (4), Innistrad: Midnight Hunt Commander (2), Innistrad: Crimson Vow Commander (2) |
+| 2022 | Kamigawa: Neon Dynasty Commander (2), Secret Lair Commander 2021 (1), Streets of New Capenna Commander (5), Battle for Baldur's Gate Commander (4), Dominaria United Commander (2), Warhammer 40,000 Commander (4), The Brothers' War Commander (2), Starter Commander (5) |
+| 2023 | Phyrexia All Will Be One Commander (2), March of the Machine Commander (5), Secret Lair Commander 2023 (2), The Lord of the Rings Commander (4), Commander Masters (4), Wilds of Eldraine Commander (2), Doctor Who Commander (4), The Lost Caverns of Ixalan Commander (4) |
+| 2024 | Secret Lair Commander 2024 (2), Murders at Karlov Manor Commander (4), Fallout Commander (4), Outlaws of Thunder Junction Commander (4), Modern Horizons 3 Commander (4), Bloomburrow Commander (4), Duskmourn Commander (4) |
+| 2025 | Aetherdrift Commander (2), Tarkir Dragonstorm Commander (5), Secret Lair Commander 2025 (1), Final Fantasy Commander (4), Edge of Eternities Commander (2) |
+| 2026 | Lorwyn Eclipsed Commander (2), Teenage Mutant Ninja Turtles Commander (1), Secrets of Strixhaven Commander (5), Secret Lair Commander 2026 (3), Marvel Super Heroes Commander (4), Foundations Commander (5), Reality Fracture Commander (1), Star Trek Commander (4) |
+
+</details>
+
+## Novedades del 26 de noviembre de 2026
 
 Las correcciones de la [PR #1](https://github.com/piconcd/mesa-commander/pull/1) ya están incorporadas a `main` y se distribuirán mediante el actualizador habitual de la Raspberry Pi.
 
@@ -94,7 +133,7 @@ Las correcciones se probarán durante las partidas reales en la instalación hab
 
 1. Pide al administrador la **dirección HTTPS** de Mesa Commander y la **contraseña de invitación**.
 2. Abre el enlace desde un navegador actualizado, escribe tu nombre y entra a la mesa.
-3. Importa o selecciona tu mazo. El primer jugador conectado puede iniciar la partida cuando haya suficientes jugadores preparados (mínimo configurable entre 2 y 4).
+3. Importa o selecciona tu mazo (o añade un precon oficial desde **«Mazos e importar»**). El primer jugador conectado puede iniciar la partida cuando haya suficientes jugadores preparados (mínimo configurable entre 2 y 4).
 4. Durante una partida de Commander, cualquier jugador conectado puede pulsar **«Reiniciar partida»** en la barra superior y confirmar. Se descarta el progreso de la mesa compartida y se abre una sala nueva; los jugadores vuelven a conectarse con su nombre y mazo seleccionado (si no lo hacen automáticamente, pueden entrar de nuevo). No se necesita reiniciar Docker. El chat de voz se desconecta y se puede volver a activar.
 5. Si quieres hablar, pulsa **«Unirse a voz»**, concede permiso al micrófono y utiliza los controles para silenciarte o salir. Es opcional.
 
