@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 16-12-2026, tras la **tanda 44** (segunda tanda de cartas de los mazos `CDH`).
+Última actualización: 16-12-2026, tras la **tanda 45** (voz con datos móviles mediante el TURN de Cloudflare).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **45**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «45» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **46**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «46» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -41,7 +41,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 | Voz | `server/voice.js` | WebRTC. |
 | Catálogo | `server/rules-catalog.mjs` | Descarga cada día las cartas Oracle de Scryfall (refresca los textos de los mazos) y el reglamento oficial (solo se guarda). |
 | Motor nativo nuevo | `server/engine/*.mjs` | Experimental, **no se usa**. No conectarlo sin que lo pidan. |
-| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **295** y pasan todas. |
+| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **307** y pasan todas. |
 | Planes del motor | `docs/rules-engine-migration.md`, `docs/migration-status.md` | Reglas grandes que faltan (capas, reemplazos…). |
 
 Detalles del modo servidor y de las convenciones del motor: ver `CLAUDE.md`.
@@ -82,6 +82,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 42 | Apartado `CDH` con 12 mazos y 45 cartas de esos mazos (Kaalia, eminencia de Edgar Markov y The Ur-Dragon, Vivi, Y'shtola, Giada, Pantlaza, Kiki-Jiki, Coat of Arms, Tiamat…). |
 | 43 | Catálogo de 178 precons oficiales de Commander que cada jugador añade a sus mazos con un botón. No toca el motor de reglas: sus cartas no automatizadas se ven con «Comprobar cartas». |
 | 44 | Segunda tanda de `CDH`: 44 cartas más. Costes adicionales (Demand Answers, Savage Order, New Blood), habilidades que dependen de la partida (Lyse Hext, Angelic Field Marshal, Scion of Draco), disparos de daño de combate (Balefire Dragon, Gishath, Quartzwood Crasher, Norn's Decree), lanzar gratis (Etali, Descendants' Path, Rishkar's Expertise), cementerio (Meren, Afterlife from the Loam, Emeria Shepherd, From the Rubble), The Scarab God, Angel of Serenity, Call the Spirit Dragons… Sus nombres internos empiezan por `l44` (la 43 de los precons ya usa `l43`). |
+| 45 | Voz con datos móviles: el servidor pide credenciales temporales al TURN de Cloudflare (`server/index.mjs`, variables `CLOUDFLARE_TURN_KEY_ID` y `CLOUDFLARE_TURN_API_TOKEN` en el `.env` de la Raspberry). Sin esas variables todo sigue igual. No toca `app/index.html`. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 

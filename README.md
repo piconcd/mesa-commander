@@ -17,9 +17,13 @@ Actualmente lo alojamos en una **Raspberry Pi 5 con Docker**. Se accede mediante
 - **Guardado de puntos de recuperación** de la partida. No garantiza restaurar cada acción si se produce un apagado inesperado.
 - **Actualizaciones desde GitHub**: el servidor comprueba la rama `main` cada día a las **07:00 (Europe/Madrid)** y despliega los cambios aunque haya una partida activa o usuarios conectados, incluidos los del canal de voz.
 
-> **Estado del proyecto:** la interfaz y el motor funcionan, pero todavía faltan pruebas completas con varios jugadores reales, recuperación ante fallos y endurecimiento de la seguridad. El chat de voz puede necesitar un servidor TURN para algunas redes.
+> **Estado del proyecto:** la interfaz y el motor funcionan, pero todavía faltan pruebas completas con varios jugadores reales, recuperación ante fallos y endurecimiento de la seguridad. Para que el chat de voz funcione con datos móviles hay que activar el TURN de Cloudflare (ver «Administración del servidor»).
 
 ## 🆕 Últimas novedades — 16 de diciembre de 2026
+
+### Voz con datos móviles (TURN de Cloudflare)
+
+Con datos móviles la voz no funcionaba: las operadoras comparten una misma dirección de Internet entre muchos clientes y los navegadores no pueden conectarse directamente. Ahora el servidor puede usar el **servidor TURN de Cloudflare**, que retransmite el audio solo cuando la conexión directa falla; entre jugadores con conexión de casa el audio sigue yendo directo. No necesita puertos abiertos en el router ni contenedores nuevos, y el plan gratuito de Cloudflare (1.000 GB al mes) sobra para una mesa de amigos. **Hay que activarlo una vez en la Raspberry**: ver [Voz con datos móviles](#voz-con-datos-móviles-turn-de-cloudflare) en «Administración del servidor». Mientras no se active, la voz funciona como antes.
 
 ### Precons oficiales de Commander
 
@@ -245,6 +249,23 @@ curl http://127.0.0.1:3000/healthz       # Comprobar el motor
 
 Para una instalación nueva, crea `.env` a partir de `.env.example`, establece `INVITE_PASSWORD` (mínimo 12 caracteres) y arranca `docker compose up -d --build commander`. **Nunca publiques `.env`**.
 
+#### Voz con datos móviles (TURN de Cloudflare)
+
+Para que la voz funcione a quien juegue con datos móviles o desde redes restrictivas:
+
+1. Crea una cuenta gratuita en [Cloudflare](https://dash.cloudflare.com/) (no hace falta tener un dominio allí).
+2. En el panel, entra en **Realtime → TURN Server** y crea una clave TURN. Te mostrará un **Turn Token ID** y un **API Token**: cópialos (el segundo solo se muestra una vez).
+3. En la Raspberry, añade al archivo `.env` (nunca a GitHub):
+
+   ```bash
+   CLOUDFLARE_TURN_KEY_ID=el-turn-token-id
+   CLOUDFLARE_TURN_API_TOKEN=el-api-token
+   ```
+
+4. Reinicia el servicio: `docker compose up -d commander`. En `docker compose logs --tail=50 commander` debe aparecer `Cloudflare TURN: credentials ready`. Si aparece `could not get credentials`, revisa los dos valores; la voz sigue funcionando sin TURN mientras tanto.
+
+La clave se queda en el servidor: los navegadores solo reciben credenciales temporales (24 horas, renovadas cada 6) y solo después de entrar con la contraseña de la mesa. El audio solo pasa por Cloudflare cuando la conexión directa entre dos jugadores falla.
+
 Las actualizaciones se gestionan con `scripts/update-from-github.sh` y el temporizador `deploy/systemd/mesa-commander-update.timer` (07:00, hora de Madrid). Si el equipo estaba apagado, `Persistent=true` permite recuperar la comprobación al encenderlo. Si hay una nueva revisión, el despliegue se realiza sin consultar el estado del motor, de las partidas ni del canal de voz. **Puede interrumpir una partida o una conversación en curso**; los jugadores deberán reconectar y la recuperación del último checkpoint no garantiza conservar todas las acciones. Esta política también se aplica si se inicia el servicio manualmente. Se mantienen las comprobaciones de cambios locales, el bloqueo de ejecuciones simultáneas y los intentos de restauración ante fallos de compilación o despliegue.
 
 ```bash
@@ -257,7 +278,7 @@ La actualización utiliza una **clave SSH de despliegue de solo lectura** para c
 ### Limitaciones conocidas
 
 - Las partidas y las reconexiones siguen en fase de pruebas; un reinicio inesperado puede perder las acciones posteriores al último punto de recuperación.
-- La voz utiliza WebRTC entre navegadores. Tailscale Funnel publica la web y los WebSockets, **pero no sustituye a un servidor TURN**; algunas conexiones entre casas necesitarán TURN accesible públicamente.
+- La voz utiliza WebRTC entre navegadores. Tailscale Funnel publica la web y los WebSockets, **pero no sustituye a un servidor TURN**: para jugadores con datos móviles o redes restrictivas hay que activar el [TURN de Cloudflare](#voz-con-datos-móviles-turn-de-cloudflare).
 - La autenticación y la validación de acciones todavía requieren mejoras antes de considerar segura una publicación pública permanente. La contraseña de invitación no sustituye a un sistema completo de cuentas y permisos.
 
 ---
