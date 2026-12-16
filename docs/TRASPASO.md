@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 16-12-2026, tras la **tanda 46** (tercera tanda de cartas de los mazos `CDH`).
+Última actualización: 16-12-2026, tras la **tanda 47** (arreglo de la sobrecarga).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **47**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «47» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **48**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «48» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -84,6 +84,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 44 | Segunda tanda de `CDH`: 44 cartas más. Costes adicionales (Demand Answers, Savage Order, New Blood), habilidades que dependen de la partida (Lyse Hext, Angelic Field Marshal, Scion of Draco), disparos de daño de combate (Balefire Dragon, Gishath, Quartzwood Crasher, Norn's Decree), lanzar gratis (Etali, Descendants' Path, Rishkar's Expertise), cementerio (Meren, Afterlife from the Loam, Emeria Shepherd, From the Rubble), The Scarab God, Angel of Serenity, Call the Spirit Dragons… Sus nombres internos empiezan por `l44` (la 43 de los precons ya usa `l43`). |
 | 45 | Voz con datos móviles mediante un servidor TURN externo (Cloudflare). **Retirada**: no se llegó a activar y se deshizo (`git revert`); el problema de la voz con datos móviles sigue pendiente. |
 | 46 | Tercera tanda de `CDH`: 16 cartas más. Daño doblado o prevenido antes de hacerse, para que vínculo vital y daño de comandante cuenten bien (Twinflame Tyrant, Gisela, Temple Altisaur, Bloodletter of Aclazotz), disparos extra (Veyran, Isshin, Delney), maná rojo que no se pierde (Ashling, Electro), Mauhúr, Rith, The Skullspore Nexus, Hunting Velociraptor, Sephara, Torrential Gearhulk y el emblema de Serra the Benevolent. Nombres internos `l46`. |
+| 47 | Sobrecarga (overload): el motor resolvía cualquier hechizo con sobrecarga como Cyclonic Rift (devolver a la mano todo lo que no controlas), así que Damn, Vandalblast o Mizzium Mortars con sobrecarga hacían eso. Ahora se lee el texto de la carta cambiando «target» por «each». 16 de las 27 cartas con sobrecarga funcionan; las otras 11 avisan de que hay que hacerlo a mano y salen en «Comprobar cartas». Los bots solo eligen la sobrecarga cuando les compensa (Damn no, si destruiría sus propias criaturas). Nombres internos `l47`. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 

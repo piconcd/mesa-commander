@@ -4574,7 +4574,7 @@ async function botEotPlays(active) {
   let n = (active + 1) % 4, guard = 0; while (!alive(n) && guard++ < 4) n = (n + 1) % 4;
   if (n === active || !isBotSeat(n) || !aiExpert(n) || !AIX.eot || G.over) return;
   const p = G.p[n];
-  { const rift = p.hand.map(id => G.cards[id]).find(x => AB(x).overload && isInstantSpeed(x)); if (rift && oppsOf(n).reduce((q, o) => q + permsOf(o).filter(x => !isLand(x) && !x.token).length, 0) >= 6) { rift.overloaded = true; const sol = solve(n, fullCost(rift, n)); if (sol) { log(`${pn(n)} aprovecha el final del turno de ${pn(active)}.`); pay(n, sol); __R(ME, G, await castSpell(n, rift)); sba(); render(); } else rift.overloaded = false; } }
+  { const rift = p.hand.map(id => G.cards[id]).find(x => AB(x).overload && isInstantSpeed(x) && l47OvWorth(n, x, true)); if (rift && oppsOf(n).reduce((q, o) => q + permsOf(o).filter(x => !isLand(x) && !x.token).length, 0) >= 6) { rift.overloaded = true; const sol = solve(n, fullCost(rift, n)); if (sol) { log(`${pn(n)} aprovecha el final del turno de ${pn(active)}.`); pay(n, sol); __R(ME, G, await castSpell(n, rift)); sba(); render(); } else rift.overloaded = false; } }
   for (let k = 0; k < 3 && !G.over; k++) {
     const c = bestBy(p.hand.map(id => G.cards[id]).filter(x => isInstantSpeed(x) && !isType(x, 'land') && !AB(x).spell.some(o => ['counter', 'copySpell', 'destroy', 'exile', 'bounce', 'dmg', 'pumpT', 'pumpAll', 'fog'].includes(o.k)) && solve(n, fullCost(x, n)) && spellScore(n, x, 'main') > 0), x => spellScore(n, x, 'main'));
     if (!c) break;
@@ -5228,7 +5228,7 @@ async function botMain(s, phase) {
     const pick = chooseSpell(s, phase); if (!pick) break;
     { const kk = AB(pick.c).kicker; if (kk) { pick.c.kicked = true; if (!solve(s, fullCost(pick.c, s))) pick.c.kicked = false; } }
     { const mk = AB(pick.c).multikicker; if (mk) { let k = 0; while (k < 5 && solve(s, fullCost(Object.assign({}, pick.c, { kickN: k + 1 }), s))) k++; pick.c.kickN = k; } }
-    { const ov = AB(pick.c).overload; if (ov && pick.c.zone === 'hand') { pick.c.overloaded = true; const worth = oppsOf(s).reduce((q, o) => q + permsOf(o).filter(x => !isLand(x)).length, 0) >= 5; if (!worth || !solve(s, fullCost(pick.c, s))) pick.c.overloaded = false; } }
+    { const ov = AB(pick.c).overload; if (ov && pick.c.zone === 'hand') { pick.c.overloaded = true; const worth = l47OvWorth(s, pick.c, false); if (!worth || !solve(s, fullCost(pick.c, s))) pick.c.overloaded = false; } }
     const sol = solve(s, fullCost(pick.c, s)); if (!sol) break;
     pay(s, sol);
     if (pick.c.zone === 'gy' && isPermDef(D(pick.c)) && permsOf(s).some(x => AB(x).muldrotha)) { const ty = muldType(pick.c, s); if (ty) { (p.muldUsed ||= {})[ty] = G.turnsTaken; log(`${pn(s)} lanza ${cn(pick.c)} desde su cementerio (Muldrotha).`); } }
@@ -27758,6 +27758,79 @@ Object.assign(L31_TWO, {
 });
 // the engine's message for a repeated trigger names Harmonic Prodigy: leave it out when it is not on the battlefield
 { const _lg46 = log; log = function (msg) { try { if (typeof msg === 'string' && msg.includes(' (Harmonic Prodigy).') && G && !permsAll().some(x => AB(x).trigDouble)) arguments[0] = msg.replace(' (Harmonic Prodigy).', '.'); } catch (e) { } return _lg46.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 47: overload. The engine resolved every overloaded spell as Cyclonic Rift («return each nonland permanent you don't
+   control to its owner's hand»), so an overloaded Damn, Vandalblast or Mizzium Mortars bounced everything. Now the overloaded
+   effect is read from the card's own text with «target» changed to «each» (rule 702.96). Cyclonic Rift, Winds of Abandon
+   (tanda 24) and Corporeal Projection (tanda 35) keep their own handling. Overloaded effects the engine cannot read say so
+   («Comprobar cartas» lists them) instead of bouncing everything. The bots choose the overload only when it is worth it.
+   ===================================================================== */
+const l47Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 47', e); return undefined; } };
+// overloaded texts that the reader needs written another way
+const L47_ALT = {
+  'destroy each creature. a creature destroyed this way can\'t be regenerated.': () => parseEffects("destroy all creatures. they can't be regenerated."),
+  'put a +1/+1 counter on each creature you control, then double the number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way.': () => [{ k: 'l47Fangs' }]
+};
+const L47_RIFT = /^return target nonland permanent you don't control to its owner's hand\.?$/;
+function l47Body(d) { return (d.oracle_text || '').split('\n').filter(l => !/^overload\b/i.test(l) && !/^this spell can't be countered/i.test(l)).join('\n'); }
+// the effect of the spell with «target» changed to «each»; null when the engine keeps its own handling
+function l47OverOps(d, a) {
+  const body = l47Body(d); if (!body || L47_RIFT.test(body.toLowerCase().trim()) || a.l24Winds || a.l35Over) return null;
+  const each = body.replace(/\btarget\b/g, 'each').replace(/\bTarget\b/g, 'Each');
+  const alt = L47_ALT[each.toLowerCase().trim()];
+  if (alt) return alt();
+  const fake = Object.assign({}, d, { oracle_text: each, kw: [] });
+  const ops = abOf(fake).spell, au = auditDef(fake);
+  if (!ops.length || (au.issues || []).length) return [{ k: 'l47OvNone', text: each }];
+  return ops;
+}
+{ const _ab47 = abOf; abOf = function (d) {
+  const a = _ab47.apply(this, arguments);
+  if (a && d && a.overload && !a.l47Done) { a.l47Done = true; const o = l47Ok(() => l47OverOps(d, a)); if (o) a.l47Over = o; }
+  return a;
+}; }
+// at resolution the engine applies «massBounce» to an overloaded spell: apply the card's own overloaded effect instead
+{ const _ao47 = applyOp; applyOp = function (op, ctx, t) {
+  try { if (op && op.k === 'massBounce' && ctx && ctx.src) { const c = G.cards[ctx.src.id] || ctx.src; const ov = c && G.defs[c.n] && abOf(D(c)).l47Over; if (ov) { for (const o of ov) applyOp(o, ctx, null); return; } } } catch (e) { console.error(e); }
+  return _ao47.apply(this, arguments);
+}; }
+l31Op('l47OvNone', op => 'Efecto con sobrecarga que el motor no sabe hacer', function (op, ctx) { const c = ctx.src; log(`<span style="color:var(--dim)">(Efecto con sobrecarga de ${c ? cn(c) : 'este hechizo'} no simulado: «${esc(op.text || '')}». Hazlo a mano.)</span>`); });
+l31Op('l47Fangs', 'Pon un contador +1/+1 en cada criatura que controlas y luego duplica los contadores +1/+1 de cada una', function (op, ctx) {
+  const s = ctx.seat; const l = permsOf(s).filter(isCreature);
+  for (const c of l) { addCounters(c, 1, 'p1', true); const k = (c.cnt && c.cnt.p1) || 0; if (k > 0 && c.zone === 'bf') addCounters(c, k, 'p1', true); }
+  log(`${pn(s)} pone un contador +1/+1 en sus ${l.length} criaturas y duplica sus contadores.`);
+});
+{ const _au47 = auditDef; auditDef = function (d) {
+  const r = _au47.apply(this, arguments);
+  try { const a = abOf(d); if (a && a.l47Over && a.l47Over[0] && a.l47Over[0].k === 'l47OvNone') (r.issues ||= []).push('sobrecarga: ' + a.l47Over[0].text.toLowerCase()); else if (a && a.l47Over) (r.ok ||= []).push('Sobrecarga: ' + a.l47Over.map(o => opText(o)).join(', ')); } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- bots: overload only when it is worth it ---------- */
+function l47OvKind(c) {
+  const a = abOf(D(c)); if (!a.overload) return null;
+  if (a.l24Winds) return 'winds'; if (a.l35Over) return 'myriad'; if (!a.l47Over) return 'rift';
+  const ops = a.l47Over, js = JSON.stringify(ops);
+  if (ops[0].k === 'l47OvNone') return 'none';
+  if (ops.some(o => o.k === 'wipe')) return 'wipe';
+  if (ops.some(o => o.k === 'eachDiscard')) return 'discard';
+  if (/you don't control|"opp":true/.test(js)) return 'opp';
+  if (/you control|"l47Fangs"|"pumpAll"/.test(js)) return 'self';
+  return 'other';
+}
+// s: the bot; end: at the end of another player's turn (instant speed)
+function l47OvWorth(s, c, end) {
+  const k = l47OvKind(c); if (!k) return false;
+  const opps = oppsOf(s).filter(alive);
+  const oppNL = opps.reduce((q, o) => q + permsOf(o).filter(x => !isLand(x) && (!end || !x.token)).length, 0);
+  if (k === 'rift' || k === 'winds' || k === 'myriad') return oppNL >= (end ? 6 : 5);
+  if (k === 'opp') return opps.reduce((q, o) => q + permsOf(o).filter(x => isCreature(x) || isType(x, 'artifact')).length, 0) >= 3;
+  if (end) return false;
+  if (k === 'wipe') { const mine = permsOf(s).filter(isCreature).reduce((x, y) => x + value(y), 0); const theirs = opps.reduce((x, o) => x + permsOf(o).filter(isCreature).reduce((q, y) => q + value(y), 0), 0); return theirs - mine * 1.5 > 14; }
+  if (k === 'self') return permsOf(s).filter(isCreature).length >= 3;
+  if (k === 'discard') return opps.reduce((q, o) => q + G.p[o].hand.length, 0) >= 2 * G.p[s].hand.length + 2;
+  return false;
+}
 </script>
 
 <script src="/config.js"></script>
