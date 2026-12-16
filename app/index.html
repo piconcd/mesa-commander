@@ -27189,6 +27189,344 @@ REMOTE_BLOCKED.push('precon');
   const id = ($('#precon-pick') || {}).value; if (!id) { toast('Elige primero un precon de la lista.'); return; }
   toast('Cargando el precon…'); __R(ME, G, await installPrecon(id));
 }; }
+/* =====================================================================
+   Tanda 44: the second batch of cards of the «CDH» decks.
+   Additional costs (Demand Answers, Savage Order, New Blood), keywords that come and go (Lyse Hext, Angelic Field Marshal,
+   Scion of Draco), cost reductions, combat damage triggers (Balefire Dragon, Gishath, Quartzwood Crasher, Norn's Decree),
+   free casting (Etali, Descendants' Path, Rishkar's Expertise), cards from the graveyard (Meren, Afterlife from the Loam,
+   Emeria Shepherd, From the Rubble) and more.
+   ===================================================================== */
+const l44Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 44', e); return undefined; } };
+const l44NcThisTurn = s => { const p = G.p[s]; return p && p.fxCastT === G.turnsTaken ? (p.fxNcN || 0) : 0; };
+const l44HasCmd = s => permsOf(s).some(x => x.isCmd && x.owner === s);
+const l44Dino = c => l42Typ(c, 'dinosaur');
+const l44TapTreasure = s => { const tk = makeToken(s, Object.assign({}, TREASURE, { tapped: true })); if (tk && tk.zone === 'bf') tk.tapped = true; return tk; };
+
+/* ---------- lines ---------- */
+function l44Line(a, l) {
+  const t = l29T(l);
+  // additional costs
+  if (/^as an additional cost to cast this spell, sacrifice an artifact or discard a card$/.test(t)) return l31Flag(a, 'l44Cost', 'artDisc');
+  if (/^as an additional cost to cast this spell, sacrifice a creature with power 4 or greater$/.test(t)) return l31Flag(a, 'l44Cost', 'pow4');
+  if (/^as an additional cost to cast this spell, tap an untapped vampire you control$/.test(t)) return l31Flag(a, 'l44Cost', 'tapVamp');
+  // keywords that depend on the game
+  if (/^as long as you've cast two or more noncreature spells this turn, ~ has double strike$/.test(t)) return l31Flag(a, 'l44Lyse', true);
+  if (/^(?:lieutenant — )?as long as you control your commander, ~ gets \+2\/\+2 and creatures you control have vigilance$/.test(t)) return l31Flag(a, 'l44Marshal', true);
+  if (/^each creature you control has vigilance if it's white, hexproof if it's blue, lifelink if it's black, first strike if it's red, and trample if it's green$/.test(t)) return l31Flag(a, 'l44DracoKw', true);
+  if (/^flying, myriad$/.test(t)) { a.kw.add('flying'); a.fxMyriad = true; return l31Flag(a, 'l44Myriad', true); }
+  // cost reductions
+  if (/^(?:domain — )?this spell costs \{2\} less to cast for each basic land type among lands you control$/.test(t)) return l31Flag(a, 'l44Domain2', true);
+  if (/^angel spells and human spells you cast cost \{1\} less to cast for each \+1\/\+1 counter on ~$/.test(t)) return l31Flag(a, 'l44Herald', true);
+  // Dreadhorde Invasion
+  if (/^whenever a zombie token you control with power 6 or greater attacks, it gains lifelink until end of turn$/.test(t))
+    return x26Trig(a, { ev: 'attack', who: 'you', run: (x, info) => { const c = info.c; if (!c || !c.token || c.zone !== 'bf' || !l42Typ(c, 'zombie') || P(c) < 6) return; (c.tkw ||= []).push('lifelink'); log(`${cn(x)}: ${cn(c)} gana vínculo vital hasta el final del turno.`); } });
+  // Vilis, Broker of Blood
+  if (/^whenever you lose life, draw that many cards$/.test(t))
+    return x26Trig(a, { ev: 'life', who: 'you', run: (x, info) => { if (!(info.n < 0) || info.s !== x.ctl) return; trigger(x, [{ k: 'draw', n: -info.n }]); } });
+  // Tataru Taru
+  if (/^(?:scions' secretary — )?whenever an opponent draws a card, if it isn't that player's turn, create a tapped treasure token\. this ability triggers only once each turn$/.test(t)) return l31Flag(a, 'l44Tataru', true);
+  // Charismatic Conqueror
+  if (/^whenever an artifact or creature an opponent controls enters untapped, they may tap that permanent\. if they don't, you create a 1\/1 white vampire creature token with lifelink$/.test(t)) return l31Flag(a, 'l44Charis', true);
+  // Norn's Decree
+  if (/^whenever one or more creatures an opponent controls deal combat damage to you, that opponent gets a poison counter$/.test(t)) return l31Flag(a, 'l44NornPoison', true);
+  if (/^whenever a player attacks, if one or more players being attacked are poisoned, the attacking player draws a card$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const s = info.ctl; if (s == null || info.def == null || !G.p[info.def] || !(G.p[info.def].poison > 0)) return; const key = 'norn' + s + ':' + G.combatId; x.l44Once ||= {}; if (x.l44Once[key]) return; x.l44Once[key] = true; drawCards(s, 1); log(`${cn(x)}: ${pn(s)} ataca a un jugador envenenado y roba una carta.`); } });
+  // Firemane Commando (the second ability)
+  if (/^whenever another player attacks with two or more creatures, they draw a card if none of those creatures attacked you$/.test(t))
+    return x26Trig(a, { ev: 'attack', run: (x, info) => { const s = info.ctl; if (s == null || s === x.ctl) return; const key = 'fire' + s + ':' + G.combatId; x.l44Once ||= {}; if (x.l44Once[key]) return; x.l44Once[key] = true; setTimeout0(() => l44Ok(() => { if (!G || x.zone !== 'bf') return; const atk = permsOf(s).filter(c => c.atk != null); if (atk.length < 2 || atk.some(c => c.atk === x.ctl)) return; drawCards(s, 1); log(`${cn(x)}: ${pn(s)} ataca con dos o más criaturas sin atacar a ${pn(x.ctl)} y roba una carta.`); })); } });
+  // Angel of Destiny (the end step)
+  if (/^at the beginning of your end step, if you have at least 15 life more than your starting life total, each player ~ attacked this turn loses the game$/.test(t)) {
+    x26Trig(a, { ev: 'attack', who: 'you', run: (x, info) => { if (info.c !== x || info.def == null) return; if (!x.l44Atk || x.l44Atk.t !== G.turnsTaken) x.l44Atk = { t: G.turnsTaken, pl: [] }; if (!x.l44Atk.pl.includes(info.def)) x.l44Atk.pl.push(info.def); } });
+    return l31Flag(a, 'l44Destiny', true);
+  }
+  // Emeria Shepherd
+  if (/^(?:landfall — )?whenever a land you control enters, you may return target nonland permanent card from your graveyard to your hand\. if that land is a plains, you may return that nonland permanent card to the battlefield instead$/.test(t))
+    return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { const c = info.c; if (!c || c.zone !== 'bf' || !isLand(c) || c.ctl !== x.ctl) return; if (!l44GyPerm(x.ctl).length) return; trigger(x, [{ k: 'l44Emeria', plains: isType(c, 'plains') }]); } });
+  // Kotis, Sibsig Champion (the second ability)
+  if (/^whenever one or more creatures you control enter, if one or more of them entered from a graveyard or was cast from a graveyard, put two \+1\/\+1 counters on ~$/.test(t)) return l31Flag(a, 'l44Kotis', true);
+  // Folk Hero
+  if (/^commander creatures you own have "whenever you cast a spell that shares a creature type with (?:this creature|~), draw a card\. this ability triggers only once each turn\."$/.test(t)) return l31Flag(a, 'l44Folk', true);
+  // Runic Armasaur
+  if (/^whenever an opponent activates an ability of a creature or land that isn't a mana ability, you may draw a card$/.test(t))
+    return x26Trig(a, { ev: 'activate', who: 'opp', run: (x, info) => { const c = info.c; if (!c || !(isCreature(c) || isLand(c))) return; trigger(x, [{ k: 'l44MayDraw' }]); } });
+  // Wrathful Raptors, Quartzwood Crasher
+  if (/^whenever a dinosaur you control is dealt damage, it deals that much damage to any target that isn't a dinosaur$/.test(t)) return l31Flag(a, 'l44Raptors', true);
+  if (/^whenever one or more creatures you control with trample deal combat damage to a player, create an x\/x green dinosaur beast creature token with trample, where x is the amount of damage those creatures dealt to that player$/.test(t)) return l31Flag(a, 'l44Quartz', true);
+  // Aurelia, the Warleader
+  if (/^whenever ~ attacks for the first time each turn, untap all creatures you control\. after this phase, there is an additional combat phase$/.test(t))
+    return x26Trig(a, { ev: 'attack', who: 'you', run: (x, info) => { if (info.c !== x || !x26TurnOnce(x, 'aurelia')) return; const s = x.ctl; const l = permsOf(s).filter(c => isCreature(c) && c.tapped); l.forEach(untapPerm); G.p[s].xCombat = (G.p[s].xCombat || 0) + 1; log(`${cn(x)}: ${pn(s)} endereza ${l.length} criatura${l.length === 1 ? '' : 's'} y tendrá una fase de combate adicional.`, 'good'); } });
+  // Angel of Serenity (leaving)
+  if (/^when (?:~|this creature) leaves the battlefield, return the exiled cards to their owners' hands$/.test(t)) { a.ltb.push({ k: 'l44SerenityBack' }); return l31Flag(a, 'l44SerenLtb', true); }
+  return false;
+}
+{ const _el44 = eoeLine; eoeLine = function (a, l, PE) { try { if (l44Line(a, l)) return true; } catch (e) { console.error('l44Line', l, e); } return _el44.apply(this, arguments); }; }
+
+/* ---------- additional costs: paid first, like the other additional costs of the engine ---------- */
+{ const _ab44 = abOf; abOf = function (d) { const r = _ab44.apply(this, arguments); try { if (r && r.l44Cost && !r.l44CostDone) { r.l44CostDone = true; r.spell = [{ k: 'l44Cost', kind: r.l44Cost }, ...(r.spell || [])]; } } catch (e) { console.error(e); } return r; }; }
+const l44CostList = (s, kind, src) => kind === 'pow4' ? permsOf(s).filter(x => isCreature(x) && P(x) >= 4)
+  : kind === 'tapVamp' ? permsOf(s).filter(x => isCreature(x) && !x.tapped && l42Typ(x, 'vampire'))
+  : [...permsOf(s).filter(x => isType(x, 'artifact')), ...l41Hand(s).filter(x => !src || x.id !== src.id)];
+function l44CostDo(s, kind, c, src) {
+  if (!c) return;
+  const by = src ? ` para lanzar ${cn(src)}` : '';
+  if (kind === 'tapVamp') { c.tapped = true; log(`${pn(s)} gira ${cn(c)}${by}.`); return; }
+  if (c.zone === 'hand') { moveCard(c, 'gy'); log(`${pn(s)} descarta ${cn(c)}${by}.`); return; }
+  log(`${pn(s)} sacrifica ${cn(c)}${by}.`); sacrifice(c);
+}
+CHGEN.l44Cost = function* (s, op, ctx) {
+  const src = ctx.src; const list = l44CostList(s, op.kind, src); if (!list.length) return;
+  const what = op.kind === 'pow4' ? 'la criatura de fuerza 4 o más que sacrificas' : op.kind === 'tapVamp' ? 'el Vampiro que giras' : 'el artefacto que sacrificas o la carta que descartas';
+  const c = list.length === 1 ? list[0] : yield { t: 'pick', o: s, list, title: `${src ? D(src).name : 'Hechizo'}: elige ${what} (coste adicional)`, ai: l => l.slice().sort((a, b) => (op.kind === 'tapVamp' ? (a.sick ? -5 : 0) - (b.sick ? -5 : 0) : 0) + (value(a) + (a.token ? -2 : 0) + (a.zone === 'hand' && isLand(a) && permsOf(s).filter(isLand).length >= 5 ? -3 : 0)) - (value(b) + (b.token ? -2 : 0) + (b.zone === 'hand' && isLand(b) && permsOf(s).filter(isLand).length >= 5 ? -3 : 0)))[0] };
+  l44CostDo(s, op.kind, c, src);
+};
+CHWHO.l44Cost = s => [s];
+XOPS.l44Cost = function (op, ctx) { chGo('l44Cost', ctx.seat, op, ctx); };
+XPROMPT.l44Cost = async function (op, pr) { __R(ME, G, await chRunAsync(CHGEN.l44Cost(pr.ctx.seat, op, pr.ctx))); render(); };
+XTEXT.l44Cost = o => o.kind === 'pow4' ? 'Sacrificar una criatura de fuerza 4 o más (coste adicional)' : o.kind === 'tapVamp' ? 'Girar un Vampiro que controles (coste adicional)' : 'Sacrificar un artefacto o descartar una carta (coste adicional)';
+// the bots do not cast these spells when they cannot pay the additional cost
+{ const _fc44c = fullCost; fullCost = function (c, s) {
+  const k = _fc44c.apply(this, arguments);
+  try { if (G && c && s != null && G.p[s] && isBotSeat(s) && c.zone !== 'bf') { const z = abOf(D(c)).l44Cost; if (z && !l44CostList(s, z, c).length) return Object.assign({}, k, { generic: (k.generic || 0) + 99 }); } } catch (e) { console.error(e); }
+  return k;
+}; }
+
+/* ---------- keywords: Lyse Hext, Angelic Field Marshal, Scion of Draco, Savage Order ---------- */
+const L44_COLKW = { W: 'vigilance', U: 'hexproof', B: 'lifelink', R: 'first strike', G: 'trample' };
+{ const _rm44 = recomputeMods; recomputeMods = function () { const r = _rm44.apply(this, arguments); try { if (G) { G.l44Marshal = [...new Set(permsAll().filter(x => AB(x).l44Marshal).map(x => x.ctl))]; G.l44Draco = [...new Set(permsAll().filter(x => AB(x).l44DracoKw).map(x => x.ctl))]; } } catch (e) { console.error(e); } return r; }; }
+{ const _kw44 = eoeKw; eoeKw = function (c, k) {
+  if (_kw44(c, k)) return true;
+  try {
+    if (!G || !c || c.zone !== 'bf') return false;
+    if (k === 'double strike' && AB(c).l44Lyse && l44NcThisTurn(c.ctl) >= 2) return true;
+    if (k === 'indestructible' && c.l44Ind && !(G.active === c.l44Ind.s && G.turnsTaken > c.l44Ind.t)) return true;
+    if (!isCreature(c)) return false;
+    if (k === 'vigilance' && G.l44Marshal && G.l44Marshal.includes(c.ctl) && l44HasCmd(c.ctl)) return true;
+    if (G.l44Draco && G.l44Draco.includes(c.ctl)) { const cols = D(c).colors || []; if (cols.some(q => L44_COLKW[q] === k)) return true; }
+  } catch (e) { console.error(e); }
+  return false;
+}; }
+{ const _af44 = anthemFor; anthemFor = function (c) {
+  const r = _af44.apply(this, arguments);
+  try { if (G && c && c.zone === 'bf' && AB(c).l44Marshal && l44HasCmd(c.ctl)) return [(r[0] || 0) + 2, (r[1] || 0) + 2]; } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- costs: Scion of Draco, Herald of War ---------- */
+const L44_BASICS = ['plains', 'island', 'swamp', 'mountain', 'forest'];
+{ const _fc44 = fullCost; fullCost = function (c, s) {
+  const k = _fc44.apply(this, arguments);
+  try {
+    if (G && c && s != null && G.p[s] && c.zone !== 'bf' && k) {
+      let less = 0;
+      if (abOf(D(c)).l44Domain2) { const lands = permsOf(s).filter(isLand); less += 2 * L44_BASICS.filter(b => lands.some(x => isType(x, b))).length; }
+      if (/\bcreature\b|\bkindred\b|\btribal\b/i.test(D(c).type_line || '') && (l42Typ(c, 'angel') || l42Typ(c, 'human'))) for (const h of permsOf(s).filter(x => AB(x).l44Herald)) less += (h.cnt && h.cnt.p1) || 0;
+      if (less && k.generic > 0) return Object.assign({}, k, { generic: Math.max(0, k.generic - less) });
+    }
+  } catch (e) { console.error(e); }
+  return k;
+}; }
+
+/* ---------- drawing: Tataru Taru ---------- */
+{ const _dc44 = drawCards; drawCards = function (s, n) {
+  const r = _dc44.apply(this, arguments);
+  l44Ok(() => {
+    if (!G || G.over || !G.p[s] || G.active === s || !(n > 0)) return;
+    for (const x of permsAll()) if (AB(x).l44Tataru && x.ctl !== s && oppsOf(x.ctl).includes(s) && x26TurnOnce(x, 'tataru')) { l44TapTreasure(x.ctl); log(`${cn(x)}: ${pn(s)} roba fuera de su turno; ${pn(x.ctl)} crea un Tesoro girado.`); }
+  });
+  return r;
+}; }
+
+/* ---------- entering: Charismatic Conqueror, Kotis ---------- */
+{ const _mv44 = moveCard; moveCard = function (c, to, opts) {
+  const from = c && c.zone, wasGyCast = c && c.castFromGy;
+  const r = _mv44.apply(this, arguments);
+  l44Ok(() => {
+    if (!G || !c || to !== 'bf' || from === 'bf' || c.zone !== 'bf') return;
+    if (!c.tapped && (isCreature(c) || isType(c, 'artifact'))) for (const x of permsAll().filter(x => AB(x).l44Charis && x !== c && x.ctl !== c.ctl && oppsOf(x.ctl).includes(c.ctl))) l44CharisAsk(x, c);
+    if (isCreature(c) && (from === 'gy' || wasGyCast)) for (const k of permsOf(c.ctl).filter(x => AB(x).l44Kotis)) { if (k.l44Pend) continue; k.l44Pend = true; setTimeout0(() => { k.l44Pend = false; if (k.zone === 'bf') { addCounters(k, 2, 'p1', true); log(`${cn(k)} recibe dos contadores +1/+1 (una criatura entró desde un cementerio).`); } }); }
+  });
+  return r;
+}; }
+function l44CharisDo(x, c, tap) { if (tap) { if (c.zone === 'bf') c.tapped = true; log(`${pn(c.ctl)} gira ${cn(c)} (${cn(x)}).`); return; } const tk = makeToken(x.ctl, { name: 'Vampire', p: 1, t: 1, colors: ['W'], kws: ['lifelink'] }); log(`${cn(x)}: ${pn(c.ctl)} no gira ${cn(c)}; ${pn(x.ctl)} crea una ficha 1/1 Vampiro con vínculo vital.`); return tk; }
+function l44CharisAsk(x, c) {
+  const o = c.ctl;
+  if (isBotSeat(o)) { l44CharisDo(x, c, !(isCreature(c) && (hasKw(c, 'haste') || hasKw(c, 'vigilance')))); return; }
+  seatOps(o, [{ k: 'l44CharisH', x: x.id, c: c.id }], { seat: o, src: x }, D(x).name);
+}
+l31Op('l44CharisH', 'Puedes girar ese permanente; si no, el otro jugador crea un Vampiro 1/1 con vínculo vital', function (op) { const x = G.cards[op.x], c = G.cards[op.c]; if (x && c) l44CharisDo(x, c, true); },
+  async function (op, pr) { const x = G.cards[op.x], c = G.cards[op.c]; if (!x || !c) return; const tap = c.zone === 'bf' && !c.tapped && __R(ME, G, await askYesNo(`${D(x).name}: ¿giras ${D(c).name}?`, `Si no lo giras, ${G.p[x.ctl].name} crea una ficha 1/1 Vampiro con vínculo vital.`)); l44CharisDo(x, c, tap); });
+
+/* ---------- casting: Folk Hero ---------- */
+{ const _cs44 = castSpell; castSpell = function (s, c, opts) {
+  l44Ok(() => {
+    if (!G || !c || !G.p[s] || !permsOf(s).some(x => AB(x).l44Folk)) return;
+    const ty = creTypes(D(c)); if (!ty.length && !abOf(D(c)).kw.has('changeling')) return;
+    for (const k of permsOf(s).filter(x => x.isCmd && x.owner === s && isCreature(x) && x !== c && x.id !== c.id)) if ((shareType(k, c)) && x26TurnOnce(k, 'folk')) { drawCards(s, 1); log(`${cn(k)} (Folk Hero): ${pn(s)} roba una carta.`); }
+  });
+  return _cs44.apply(this, arguments);
+}; }
+
+/* ---------- damage: Wrathful Raptors ---------- */
+{ const _dd44 = dealDamage; dealDamage = function (c, n, src) {
+  const was = c && c.zone === 'bf';
+  const r = _dd44.apply(this, arguments);
+  l44Ok(() => {
+    if (!G || !was || !(n > 0) || !l44Dino(c) || (c.zone === 'bf' && !isCreature(c))) return;
+    for (const x of permsOf(c.ctl).filter(x => AB(x).l44Raptors)) trigger(x, [{ k: 'l44Raptor', n, from: c.id }]);
+  });
+  return r;
+}; }
+EOE_TGT.l44Raptor = { valid: (op, ctx, x) => { if (x && x.pl != null) return alive(x.pl); const c = x && x.card; return !!(c && c.zone === 'bf' && (isCreature(c) || isPW(c)) && !l44Dino(c)); }, target: (op, ctx) => { const k = bestBy(permsAll().filter(c => c.ctl !== ctx.seat && isCreature(c) && !l44Dino(c) && !l21Hex(c, ctx.seat) && T(c) - (c.dmg || 0) <= op.n), c => value(c)); if (k && value(k) >= 3) return { card: k }; const o = weakestOpp(ctx.seat); return o == null ? null : { pl: o }; } };
+l31Op('l44Raptor', op => `El Dinosaurio hace ${op.n} de daño a cualquier objetivo que no sea Dinosaurio`, function (op, ctx, t) { if (!t) return; const d = G.cards[op.from]; l41DmgDo(ctx.seat, d || l28Src(ctx), op.n, [t.pl != null ? t : (t.card || t)]); });
+
+/* ---------- combat damage: Norn's Decree, Quartzwood Crasher ---------- */
+{ const _ch44 = typeof ewCombatHit === 'function' ? ewCombatHit : null; ewCombatHit = function (x) {
+  const r = _ch44 ? _ch44.apply(this, arguments) : undefined;
+  l44Ok(() => {
+    if (!G || !x || !x.src || x.pl == null || x.src.ctl === x.pl || !(x.n > 0)) return;
+    const a = x.src.ctl;
+    for (const d of permsOf(x.pl).filter(y => AB(y).l44NornPoison)) { const key = 'np' + a + ':' + G.combatId + ':' + (G.fsStep || 0); d.l44Once ||= {}; if (d.l44Once[key]) continue; d.l44Once[key] = true; G.p[a].poison = (G.p[a].poison || 0) + 1; log(`${cn(d)}: ${pn(a)} recibe un contador de veneno.`, 'bad'); }
+    if (hasKw(x.src, 'trample') && permsOf(a).some(y => AB(y).l44Quartz)) {
+      const key = G.combatId + ':' + x.pl + ':' + a; G.l44Qz ||= {}; const first = !G.l44Qz[key]; G.l44Qz[key] = (G.l44Qz[key] || 0) + x.n;
+      if (first) setTimeout0(() => l44Ok(() => { const n = G.l44Qz[key] || 0; delete G.l44Qz[key]; for (const q of permsOf(a).filter(y => AB(y).l44Quartz)) { makeToken(a, { name: 'Dinosaur Beast', p: n, t: n, colors: ['G'], kws: ['trample'] }); log(`${cn(q)}: ${pn(a)} crea una ficha ${n}/${n} Dinosaurio Bestia con arrollar.`); } }));
+    }
+  });
+  return r;
+}; }
+
+/* ---------- end steps: Angel of Destiny, the cards that come back ---------- */
+{ const _xe44 = xEndStep; xEndStep = function (s) {
+  const r = _xe44.apply(this, arguments);
+  l44Ok(() => {
+    if (!G || G.over) return;
+    for (const x of permsOf(s).filter(x => AB(x).l44Destiny)) {
+      if (G.p[s].life < (G.startLife || 40) + 15 || !x.l44Atk || x.l44Atk.t !== G.turnsTaken) continue;
+      for (const o of x.l44Atk.pl) if (o !== s && G.p[o] && !G.p[o].dead) eliminate(o, D(x).name);
+    }
+    const back = G.l44Back || []; G.l44Back = [];
+    for (const b of back) { const c = G.cards[b.id]; if (!c) continue; if (b.to === 'hand' && c.zone === 'gy') { moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); } else if (b.to === 'bf' && c.zone === 'gy') { moveCard(c, 'bf', { ctl: b.s }); log(`${cn(c)} vuelve al campo bajo el control de ${pn(b.s)}.`, 'good'); } else if (b.to === 'cmdz' && c.zone === 'bf') { moveCard(c, 'cmdz'); log(`${cn(c)} vuelve a la zona de mando.`); } }
+  });
+  return r;
+}; }
+const l44Back = (c, to, s) => { if (c) (G.l44Back ||= []).push({ id: c.id, to, s }); };
+
+/* ---------- graveyard helpers ---------- */
+const l44GyPerm = s => l41Gy(s).filter(c => !isLand(c) && isPermDef(D(c)));
+
+/* ---------- ops ---------- */
+l31Op('l44MayDraw', 'Puedes robar una carta', function (op, ctx) { drawCards(ctx.seat, 1); }, async function (op, pr) { if (__R(ME, G, await askYesNo(`${pr.title}: ¿robas una carta?`, ''))) drawCards(pr.ctx.seat, 1); });
+l31Op('l44Emeria', op => op.plains ? 'Puedes devolver un permanente no tierra de tu cementerio al campo (o a tu mano)' : 'Puedes devolver un permanente no tierra de tu cementerio a tu mano', function (op, ctx) { const s = ctx.seat; const c = bestBy(l44GyPerm(s), value); if (!c) return; if (op.plains) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${cn(c)} del cementerio al campo.`, 'good'); } else { moveCard(c, 'hand'); log(`${pn(s)} devuelve ${cn(c)} del cementerio a su mano.`); } },
+  async function (op, pr) { const s = pr.ctx.seat; const l = l44GyPerm(s); if (!l.length) return; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige un permanente no tierra de tu cementerio (cierra para ninguno)`)); if (!c) return; const bf = op.plains && __R(ME, G, await askYesNo(`${pr.title}: la tierra es una Llanura. ¿Pones ${D(c).name} en el campo en vez de en tu mano?`, '')); if (bf) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${cn(c)} del cementerio al campo.`, 'good'); } else { moveCard(c, 'hand'); log(`${pn(s)} devuelve ${cn(c)} del cementerio a su mano.`); } });
+l31Op('l44SavageOrder', 'Busca un Dinosaurio y ponlo en el campo; tiene indestructible hasta tu próximo turno', function (op, ctx) { return l44SavageRun(ctx, null); }, async function (op, pr) { return l44SavageRun(pr.ctx, pr); });
+async function l44SavageRun(ctx, pr) { const s = ctx.seat; const l = l41Lib(s).filter(c => isCreatureCard(c) && l44Dino(c)); const c = !l.length ? null : pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige un Dinosaurio`)) : bestBy(l, x => value(x) + (D(x).cmc || 0)); if (c) { moveCard(c, 'bf', { ctl: s }); if (c.zone === 'bf') c.l44Ind = { s, t: G.turnsTaken }; } shuffle(G.p[s].lib); log(`${pn(s)} busca ${c ? cn(c) + ', lo pone en el campo y tiene indestructible hasta su próximo turno' : 'y no encuentra ningún Dinosaurio'}.`); }
+EOE_TGT.l44NewBlood = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && isCreature(c) && !l21Hex(c, ctx.seat)), c => value(c)) || null };
+l31Op('l44NewBlood', 'Gana el control de la criatura objetivo; uno de sus tipos de criatura pasa a ser Vampiro', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; const s = ctx.seat; t.ctl = s; t.sick = true; t.stolenBy = null; const ty = creTypes(D(t)).find(x => x.toLowerCase() !== 'vampire'); if (ty) { t.l44RmType = ty; t.addTypes = [...new Set([...(t.addTypes || []), 'Vampire'])]; } log(`${pn(s)} gana el control de ${cn(t)}${ty ? ` y su tipo ${ty} pasa a ser Vampiro` : ''}.`, 'good'); recomputeMods(); });
+l31Op('l44Balefire', 'Hace ese daño a cada criatura de ese jugador', function (op, ctx) { const o = ctx.that, n = ctx.amount || 0, src = l28Src(ctx); if (o == null || !(n > 0)) return; const l = permsOf(o).filter(isCreature); for (const c of l) dealDamage(c, n, src); log(`${src ? cn(src) : 'La carta'} hace ${n} de daño a cada criatura de ${pn(o)}.`, 'bad'); sba(); });
+l31Op('l44Gishath', 'Muestra tantas cartas como daño hizo; pon en el campo los Dinosaurios que quieras; el resto al fondo', function (op, ctx) { return l44GishRun(ctx, null); }, async function (op, pr) { return l44GishRun(pr.ctx, pr); });
+async function l44GishRun(ctx, pr) { const s = ctx.seat; const n = ctx.amount || 0; const top = l41Lib(s).slice(0, n); if (!top.length) return; log(`${pn(s)} muestra ${top.map(cn).join(', ')}.`); const got = []; let l = top.filter(c => isCreatureCard(c) && l44Dino(c)); if (pr) { while (l.length) { const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige un Dinosaurio para ponerlo en el campo (cierra para terminar)`)); if (!c) break; got.push(c); l = l.filter(x => x !== c); } } else got.push(...l); for (const c of got) moveCard(c, 'bf', { ctl: s }); const rest = top.filter(c => !got.includes(c)); shuffle(rest); for (const c of rest) moveCard(c, 'lib', { pos: 'bottom' }); log(`${pn(s)} pone en el campo ${got.length ? got.map(cn).join(', ') : 'ningún Dinosaurio'}; el resto va al fondo.`, got.length ? 'good' : undefined); }
+l31Op('l44Destiny', 'Tú y ese jugador ganáis esa cantidad de vidas', function (op, ctx) { const o = ctx.that, n = ctx.amount || 0; if (!(n > 0)) return; gainLife(ctx.seat, n); if (o != null && o !== ctx.seat && G.p[o] && !G.p[o].dead) gainLife(o, n); log(`${pn(ctx.seat)}${o != null && o !== ctx.seat ? ' y ' + pn(o) : ''} ganan ${n} vidas.`); });
+l31Op('l44BattleAngels', 'Robas si ese jugador tiene más cartas en la mano; Tesoro si tiene más tierras; 3 vidas si tiene más vidas', function (op, ctx) { const s = ctx.seat, o = ctx.that; if (o == null || !G.p[o]) return; const others = aliveSeats().filter(x => x !== o); const most = f => others.every(x => f(o) > f(x)); if (most(x => G.p[x].hand.length)) { drawCards(s, 1); log(`${pn(o)} tiene más cartas en la mano que nadie: ${pn(s)} roba una carta.`); } if (most(x => permsOf(x).filter(isLand).length)) { makeToken(s, TREASURE); log(`${pn(o)} controla más tierras que nadie: ${pn(s)} crea un Tesoro.`); } if (most(x => G.p[x].life)) { gainLife(s, 3); log(`${pn(o)} tiene más vidas que nadie: ${pn(s)} gana 3 vidas.`); } });
+l31Op('l44Scarab', 'Cada oponente pierde X vidas y adivinas X (X = Zombis que controlas)', function (op, ctx) { const s = ctx.seat; const n = permsOf(s).filter(c => isCreature(c) && l42Typ(c, 'zombie')).length; if (!n) { log(`${pn(s)} no controla Zombis.`); return; } for (const o of oppsOf(s).filter(alive)) loseLife(o, n); log(`Cada oponente de ${pn(s)} pierde ${n} vidas.`, 'bad'); sba(); const src = l28Src(ctx); if (src) trigger(src, [{ k: 'scry', n }]); });
+l31Op('l44RetHand', 'Vuelve a la mano de su propietario al inicio del próximo paso final', function (op, ctx) { const c = ctx.died || l28Src(ctx); if (!c) return; l44Back(c, 'hand'); log(`${cn(c)} volverá a la mano de ${pn(c.owner)} al inicio del próximo paso final.`); });
+l31Op('l44RetBf', 'Vuelve al campo bajo tu control al inicio del próximo paso final', function (op, ctx) { const c = ctx.died || l28Src(ctx); if (!c) return; l44Back(c, 'bf', ctx.seat); log(`${cn(c)} volverá al campo al inicio del próximo paso final.`); });
+l31Op('l44Meren', 'Elige una criatura de tu cementerio: al campo si su valor de maná es como mucho tu experiencia; si no, a tu mano', function (op, ctx) { return l44MerenRun(ctx, null); }, async function (op, pr) { return l44MerenRun(pr.ctx, pr); });
+async function l44MerenRun(ctx, pr) { const s = ctx.seat; const exp = pctr(G.p[s]).exp || 0; const l = l41Gy(s).filter(isCreatureCard); if (!l.length) return; const c = (pr ? __R(ME, G, await pickFromList(l, `${pr.title}: ${`elige una criatura de tu cementerio (experiencia: ${exp})`}`)) : bestBy(l, x => value(x) + ((D(x).cmc || 0) <= exp ? 5 + (D(x).cmc || 0) : 0))); if (!c) return; if ((D(c).cmc || 0) <= exp) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} devuelve ${cn(c)} del cementerio al campo.`, 'good'); } else { moveCard(c, 'hand'); log(`${pn(s)} pone ${cn(c)} de su cementerio en su mano.`); } }
+EOE_TGT.l44Kheru = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(isCreature), c => value(c) + P(c)) || null };
+l31Op('l44Kheru', 'Dos contadores +1/+1 y un contador de vuelo en la criatura objetivo', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; addCounters(t, 2, 'p1', true); addCounters(t, 1, 'flying', true); log(`${cn(t)} recibe dos contadores +1/+1 y un contador de vuelo.`); recomputeMods(); });
+l31Op('l44SpiritDragons', 'Por cada color, un contador +1/+1 en un Dragón tuyo de ese color; si son cinco Dragones, ganas la partida', function (op, ctx) {
+  const s = ctx.seat; const drs = permsOf(s).filter(c => isCreature(c) && l42Typ(c, 'dragon')); const cols = ['W', 'U', 'B', 'R', 'G'];
+  const has = (c, q) => (D(c).colors || []).includes(q); const own = {}; const used = new Map();
+  const tryCol = (q, seen) => { for (const c of drs) { if (!has(c, q) || seen.has(c)) continue; seen.add(c); const prev = used.get(c); if (prev == null || tryCol(prev, seen)) { used.set(c, q); own[q] = c; return true; } } return false; };
+  for (const q of cols) tryCol(q, new Set());
+  const pairs = [...used.entries()]; const extra = cols.filter(q => !pairs.some(([, x]) => x === q)).map(q => drs.find(c => has(c, q))).filter(Boolean);
+  for (const [c] of pairs) addCounters(c, 1, 'p1', true); for (const c of extra) addCounters(c, 1, 'p1', true);
+  log(`${pn(s)} pone contadores +1/+1 en ${pairs.length + extra.length} Dragones (${pairs.length} distintos).`);
+  if (pairs.length >= 5) { log(`${pn(s)} ha puesto contadores en cinco Dragones: ¡gana la partida!`, 'good'); for (const o of oppsOf(s)) if (!G.p[o].dead) eliminate(o, 'Call the Spirit Dragons'); }
+});
+l31Op('l44Graha', 'Puedes pagar X vidas (X = valor de maná del hechizo): ficha 1/1 Héroe con X contadores +1/+1. Una vez por turno', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const sp = ctx.fxInfo && ctx.fxInfo.c; const X = sp ? D(sp).cmc || 0 : 0; if (G.p[s].life <= X + 10 || !src || src.l44GrT === G.turnsTaken) return; l44GrahaDo(s, src, X); },
+  async function (op, pr) { const s = pr.ctx.seat, src = l28Src(pr.ctx); const sp = pr.ctx.fxInfo && pr.ctx.fxInfo.c; const X = sp ? D(sp).cmc || 0 : 0; if (!src || src.l44GrT === G.turnsTaken) return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿pagas ${X} vidas para crear una ficha 1/1 Héroe con ${X} contadores +1/+1?`, 'Solo una vez por turno.'))) l44GrahaDo(s, src, X); });
+function l44GrahaDo(s, src, X) { src.l44GrT = G.turnsTaken; if (X) loseLife(s, X); const tk = makeToken(s, { name: 'Hero', p: 1, t: 1, colors: [], kws: [] }); if (tk && X) addCounters(tk, X, 'p1', true); log(`${pn(s)} paga ${X} vidas y crea una ficha 1/1 Héroe con ${X} contadores +1/+1.`); }
+l31Op('l44Afterlife', 'Por cada jugador, hasta una criatura de su cementerio al campo bajo tu control; son Zombis', function (op, ctx) { return l44AfterRun(ctx, null); }, async function (op, pr) { return l44AfterRun(pr.ctx, pr); });
+async function l44AfterRun(ctx, pr) { const s = ctx.seat; const got = []; for (const o of aliveSeats()) { const l = l41Gy(o).filter(isCreatureCard); if (!l.length) continue; const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: criatura del cementerio de ${G.p[o].name} (cierra para ninguna)`)) : bestBy(l, value); if (c) got.push(c); } for (const c of got) { moveCard(c, 'bf', { ctl: s }); if (c.zone === 'bf') c.addTypes = [...new Set([...(c.addTypes || []), 'Zombie'])]; } log(`${pn(s)} pone en el campo ${got.length ? got.map(cn).join(', ') : 'ninguna criatura'}; son Zombis además de sus otros tipos.`, 'good'); recomputeMods(); }
+l31Op('l44Courser', 'Puedes poner en el campo un comandante tuyo de la zona de mando; tiene prisa y vuelve al final del turno', function (op, ctx) { return l44CourserRun(ctx, null); }, async function (op, pr) { return l44CourserRun(pr.ctx, pr); });
+async function l44CourserRun(ctx, pr) { const s = ctx.seat; const l = l42Cmdz(s).filter(c => c.owner === s && isPermDef(D(c))); if (!l.length) return; const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige el comandante que pones en el campo (cierra para ninguno)`)) : bestBy(l, value); if (!c) return; moveCard(c, 'bf', { ctl: s }); if (c.zone !== 'bf') return; (c.tkw ||= []).push('haste'); c.sick = false; l44Back(c, 'cmdz', s); log(`${pn(s)} pone ${cn(c)} en el campo desde la zona de mando; tiene prisa y volverá al final del turno.`, 'good'); }
+l31Op('l44Rundvelt', 'Exilia la carta de arriba; si es un Trasgo, puedes lanzarla hasta el final de tu próximo turno', function (op, ctx) { const s = ctx.seat; const id = G.p[s].lib[0]; if (id == null) return; const c = G.cards[id]; moveCard(c, 'exile'); const ok = isCreatureCard(c) && l42Typ(c, 'goblin'); if (ok) (G.p[s].impulse ||= []).push({ ids: [c.id], left: G.active === s ? 2 : 1, src: 'Rundvelt Hordemaster' }); log(`${pn(s)} exilia ${cn(c)}${ok ? ' y puede lanzarla hasta el final de su próximo turno' : ''}.`); });
+l31Op('l44Bonehoard', 'Exilia las dos de arriba y puedes jugarlas este turno; Dinosaurio 3/1 si hay tierra, Tesoro si hay no tierra', function (op, ctx) { const s = ctx.seat; const ex = []; for (let i = 0; i < 2 && G.p[s].lib.length; i++) { const c = G.cards[G.p[s].lib[0]]; moveCard(c, 'exile'); ex.push(c); } if (!ex.length) return; (G.p[s].impulse ||= []).push({ ids: ex.map(c => c.id), left: 0, src: 'Bonehoard Dracosaur' }); log(`${pn(s)} exilia ${ex.map(cn).join(', ')} y puede jugarlas este turno.`); if (ex.some(isLand)) { makeToken(s, { name: 'Dinosaur', p: 3, t: 1, colors: ['R'], kws: [] }); log(`${pn(s)} crea una ficha 3/1 Dinosaurio.`); } if (ex.some(c => !isLand(c))) { makeToken(s, TREASURE); log(`${pn(s)} crea un Tesoro.`); } });
+l31Op('l44Grenzo', 'Exilia la carta de arriba de ese jugador; este turno puedes lanzarla con maná de cualquier color', function (op, ctx) { const s = ctx.seat, o = ctx.that; if (o == null || !G.p[o]) return; const id = G.p[o].lib[0]; if (id == null) return; const c = G.cards[id]; moveCard(c, 'exile'); (G.p[s].impulse ||= []).push({ ids: [c.id], left: 0, anyMana: true, src: 'Grenzo, Havoc Raiser' }); log(`${pn(s)} exilia ${cn(c)} de la biblioteca de ${pn(o)} y puede lanzarla este turno.`); });
+l31Op('l44Etali', 'Cada jugador exilia de arriba hasta una no tierra; lanzas gratis las que quieras', function (op, ctx) { return l44EtaliRun(ctx, null); }, async function (op, pr) { return l44EtaliRun(pr.ctx, pr); });
+async function l44EtaliRun(ctx, pr) {
+  const s = ctx.seat; const hits = [];
+  for (const o of aliveSeats()) { const p = G.p[o]; while (p.lib.length) { const c = G.cards[p.lib[0]]; moveCard(c, 'exile'); if (!isLand(c)) { hits.push(c); break; } } }
+  log(`Cada jugador exilia cartas hasta una que no es tierra: ${hits.map(cn).join(', ') || 'ninguna'}.`);
+  let l = hits.slice();
+  while (l.length) { const c = pr ? __R(ME, G, await l15FreeHuman(s, l, pr.title)) : l15FreeBot(s, l); if (!c) break; l = l.filter(x => x !== c); }
+}
+l31Op('l44Descend', 'Muestra la de arriba: si es una criatura que comparte tipo con una tuya, puedes lanzarla gratis; si no, al fondo', function (op, ctx) { return l44DescRun(ctx, null); }, async function (op, pr) { return l44DescRun(pr.ctx, pr); });
+async function l44DescRun(ctx, pr) { const s = ctx.seat; const c = l41Lib(s)[0]; if (!c) return; log(`${pn(s)} muestra ${cn(c)}.`); const ok = isCreatureCard(c) && permsOf(s).some(x => isCreature(x) && shareType(x, c)); let cast = null; if (ok) cast = pr ? __R(ME, G, await l15FreeHuman(s, [c], pr.title)) : l15FreeBot(s, [c]); if (!cast && c.zone === 'lib') { moveCard(c, 'lib', { pos: 'bottom' }); log(`${cn(c)} va al fondo de la biblioteca.`); } }
+l31Op('l44TfBack', 'Vuelve al campo transformada bajo el control de su propietario', function (op, ctx) { const c = ctx.died || l28Src(ctx); if (!c || c.zone !== 'gy') return; const bk = backKey(c); if (!bk) { log(`${cn(c)}: no tengo los datos de su otra cara.`); return; } c.front = c.n; c.n = bk; moveCard(c, 'bf', { ctl: c.owner }); log(`${G.defs[c.front].name} vuelve al campo transformada en ${G.defs[bk].name}.`, 't'); });
+l31Op('l44ArtCopy', 'Si no es una ficha, crea una ficha copia suya que además es artefacto', function (op, ctx) { const c = ctx.died || l28Src(ctx); if (!c || c.token) return; const tk = tokenCopyOf(ctx.seat, c); const t = Array.isArray(tk) ? tk[0] : tk; if (t && t.zone === 'bf') { t.addTypes = [...new Set([...(t.addTypes || []), 'Artifact'])]; recomputeMods(); } log(`${pn(ctx.seat)} crea una ficha copia de ${cn(c)} que además es artefacto.`); });
+l31Op('l44Serenity', 'Puedes exiliar hasta tres criaturas del campo y/o cartas de criatura de cementerios', function (op, ctx) { return l44SerenRun(ctx, null); }, async function (op, pr) { return l44SerenRun(pr.ctx, pr); });
+async function l44SerenRun(ctx, pr) {
+  const s = ctx.seat, src = l28Src(ctx); const pool = [...permsAll().filter(c => isCreature(c) && c !== src && !l21Hex(c, s)), ...aliveSeats().flatMap(o => l41Gy(o).filter(isCreatureCard))]; const got = [];
+  if (pr) { let l = pool; for (let i = 0; i < 3 && l.length; i++) { const c = __R(ME, G, await pickFromList(l, `${pr.title}: objetivo ${i + 1} de hasta 3 (cierra para terminar)`)); if (!c) break; got.push(c); l = l.filter(x => x !== c); } }
+  else got.push(...pool.filter(c => c.zone === 'bf' ? c.ctl !== s : c.owner === s).sort((a, b) => (b.zone === 'bf' ? 3 : 0) + value(b) - (a.zone === 'bf' ? 3 : 0) - value(a)).slice(0, 3));
+  for (const c of got) moveCard(c, 'exile'); if (src) (G.l44Ser ||= {})[src.id] = [...((G.l44Ser || {})[src.id] || []), ...got.map(c => c.id)];
+  log(`${pn(s)} exilia ${got.length ? got.map(cn).join(', ') : 'nada'}.`);
+}
+l31Op('l44SerenityBack', 'Las cartas exiliadas vuelven a la mano de sus propietarios', function (op, ctx) { const src = ctx.died || l28Src(ctx); const ids = (src && G.l44Ser && G.l44Ser[src.id]) || []; if (src && G.l44Ser) delete G.l44Ser[src.id]; const l = ids.map(id => G.cards[id]).filter(c => c && c.zone === 'exile'); for (const c of l) moveCard(c, 'hand'); if (l.length) log(`${l.map(cn).join(', ')} vuelve${l.length > 1 ? 'n' : ''} a la mano de su propietario.`); });
+l31Op('l44WorldTree', 'Busca cualquier número de cartas de Dios y ponlas en el campo', function (op, ctx) { const s = ctx.seat; const l = l41Lib(s).filter(c => /\bgod\b/i.test((D(c).type_line || '').split('—')[1] || '')); for (const c of l) moveCard(c, 'bf', { ctl: s }); shuffle(G.p[s].lib); log(`${pn(s)} busca ${l.length ? l.map(cn).join(', ') + ' y los pone en el campo' : 'y no encuentra ningún Dios'}.`, 'good'); });
+l31Op('l44Papalymo', 'Cada oponente que perdió vidas este turno sacrifica su criatura de mayor fuerza', function (op, ctx) { const s = ctx.seat; for (const o of oppsOf(s).filter(alive)) { if (!(G.p[o].lostTurn > 0)) continue; const cs = permsOf(o).filter(isCreature); if (!cs.length) continue; const top = Math.max(...cs.map(P)); const l = cs.filter(c => P(c) === top); if (l.length > 1 && !isBotSeat(o)) { seatOps(o, [{ k: 'l44PapaH' }], { seat: o, src: l28Src(ctx) }, 'Papalymo Totolymo'); continue; } const c = bestBy(l, c => -value(c)); sacrifice(c); log(`${pn(o)} sacrifica ${cn(c)}.`, 'bad'); } sba(); });
+l31Op('l44PapaH', 'Sacrifica una de tus criaturas de mayor fuerza', function () {}, async function (op, pr) { const o = pr.ctx.seat; const cs = permsOf(o).filter(isCreature); if (!cs.length) return; const top = Math.max(...cs.map(P)); const l = cs.filter(c => P(c) === top); const c = l.length === 1 ? l[0] : (__R(ME, G, await pickFromList(l, `${pr.title}: elige la criatura que sacrificas`)) || l[0]); sacrifice(c); log(`${pn(o)} sacrifica ${cn(c)}.`, 'bad'); sba(); });
+l31Op('l44Rubble', 'Devuelve al campo una criatura del tipo elegido de tu cementerio con un contador de finalidad', function (op, ctx) { return l44RubbleRun(ctx, null); }, async function (op, pr) { return l44RubbleRun(pr.ctx, pr); });
+async function l44RubbleRun(ctx, pr) { const s = ctx.seat, src = l28Src(ctx); const ty = src && src.chosenType; if (!ty) return; const l = l41Gy(s).filter(c => isCreatureCard(c) && (creTypes(D(c)).includes(ty) || abOf(D(c)).kw.has('changeling'))); if (!l.length) return; const c = (pr ? __R(ME, G, await pickFromList(l, `${pr.title}: ${`elige la criatura (${ty}) que vuelve al campo`}`)) : bestBy(l, value)); if (!c) return; moveCard(c, 'bf', { ctl: s }); if (c.zone === 'bf') addCounters(c, 1, 'finality', true); log(`${pn(s)} devuelve ${cn(c)} al campo con un contador de finalidad.`, 'good'); }
+l31Op('l44GhaltaTok', 'Crea una ficha X/X Dinosaurio con arrollar, girada y atacando (X = mayor fuerza entre las otras atacantes)', function (op, ctx) {
+  const s = ctx.seat, src = l28Src(ctx); const atk = permsOf(s).filter(c => c.atk != null && c !== src && isCreature(c)); const pend = (G.fxAddAtk || []).map(a => G.cards[a.id]).filter(c => c && c.ctl === s && c !== src);
+  const all = [...new Set([...atk, ...pend])]; const X = all.length ? Math.max(0, ...all.map(P)) : 0;
+  const defs = [...atk.map(c => c.atk), ...(G.fxAddAtk || []).map(a => a.to)].filter(d => d != null && G.p[d] && alive(d)); const def = defs.length ? bestBy([...new Set(defs)], d => defs.filter(x => x === d).length) : null;
+  const tk = makeToken(s, { name: 'Dinosaur', p: X, t: X, colors: ['G'], kws: ['trample'], tapped: true }); if (tk && def != null) (G.fxAddAtk ||= []).push({ id: tk.id, to: def });
+  log(`${pn(s)} crea una ficha ${X}/${X} Dinosaurio con arrollar${def != null ? ', girada y atacando a ' + pn(def) : ''}.`);
+});
+
+Object.assign(L31_TWO, {
+  'search your library for a dinosaur creature card, put it onto the battlefield, then shuffle. it gains indestructible until your next turn': [{ k: 'l44SavageOrder' }],
+  'gain control of target creature. change the text of that creature by replacing all instances of one creature type with vampire': [{ k: 'l44NewBlood' }],
+  'you may cast a spell with mana value 5 or less from your hand without paying its mana cost': [{ k: 'l15Free', f: 'any', mv: 5 }],
+  'it deals that much damage to each creature that player controls': [{ k: 'l44Balefire' }],
+  'reveal that many cards from the top of your library. put any number of dinosaur creature cards from among them onto the battlefield and the rest on the bottom of your library in a random order': [{ k: 'l44Gishath' }],
+  'you and that player each gain that much life': [{ k: 'l44Destiny' }],
+  'draw a card if that player has more cards in hand than each other player. then you create a treasure token if that player controls more lands than each other player. then you gain 3 life if that player has more life than each other player': [{ k: 'l44BattleAngels' }],
+  'each opponent loses x life and you scry x, where x is the number of zombies you control': [{ k: 'l44Scarab' }],
+  'return it to its owner\'s hand at the beginning of the next end step': [{ k: 'l44RetHand' }],
+  'return that card to the battlefield under your control at the beginning of the next end step': [{ k: 'l44RetBf' }],
+  'choose target creature card in your graveyard. if that card\'s mana value is less than or equal to the number of experience counters you have, return it to the battlefield. otherwise, put it into your hand': [{ k: 'l44Meren' }],
+  'put two +1/+1 counters and a flying counter on target creature': [{ k: 'l44Kheru' }],
+  'for each color, put a +1/+1 counter on a dragon you control of that color. if you put +1/+1 counters on five dragons this way, you win the game': [{ k: 'l44SpiritDragons' }],
+  'you may pay x life, where x is that spell\'s mana value. if you do, create a 1/1 colorless hero creature token and put x +1/+1 counters on it. do this only once each turn': [{ k: 'l44Graha' }],
+  'for each player, choose up to one target creature card in that player\'s graveyard. put those cards onto the battlefield under your control. they\'re zombies in addition to their other types': [{ k: 'l44Afterlife' }],
+  'you may put a commander you own from the command zone onto the battlefield. it gains haste. return it to the command zone at the beginning of the next end step': [{ k: 'l44Courser' }],
+  'exile the top card of your library. if it\'s a goblin creature card, you may cast that card until the end of your next turn': [{ k: 'l44Rundvelt' }],
+  'exile the top two cards of your library. you may play them this turn. if you exiled a land card this way, create a 3/1 red dinosaur creature token. if you exiled a nonland card this way, create a treasure token': [{ k: 'l44Bonehoard' }],
+  'exile the top card of that player\'s library. until end of turn, you may cast that card and you may spend mana as though it were mana of any color to cast that spell': [{ k: 'l44Grenzo' }],
+  'each player exiles cards from the top of their library until they exile a nonland card. you may cast any number of spells from among the nonland cards exiled this way without paying their mana costs': [{ k: 'l44Etali' }],
+  'reveal the top card of your library. if it\'s a creature card that shares a creature type with a creature you control, you may cast it without paying its mana cost. if you don\'t cast it, put it on the bottom of your library': [{ k: 'l44Descend' }],
+  'return it to the battlefield transformed under its owner\'s control': [{ k: 'l44TfBack' }],
+  'if it\'s not a token, create a token that\'s a copy of it, except it\'s an artifact in addition to its other types': [{ k: 'l44ArtCopy' }],
+  'you may exile up to three other target creatures from the battlefield and/or creature cards from graveyards': [{ k: 'l44Serenity' }],
+  'return the exiled cards to their owners\' hands': [{ k: 'l44SerenityBack' }],
+  'search your library for any number of god cards, put them onto the battlefield, then shuffle': [{ k: 'l44WorldTree' }],
+  'each opponent who lost life this turn sacrifices a creature with the greatest power among creatures they control': [{ k: 'l44Papalymo' }],
+  'return target creature card of the chosen type from your graveyard to the battlefield with a finality counter on it': [{ k: 'l44Rubble' }],
+  'create a tapped and attacking x/x green dinosaur creature token with trample, where x is the greatest power among other attacking creatures': [{ k: 'l44GhaltaTok' }]
+});
+l31Op('l44ScarabAct', 'Exilia una carta de criatura de un cementerio y crea una ficha copia suya que es un Zombi negro 4/4', function (op, ctx) { return l44ScarabRun(ctx, null); }, async function (op, pr) { return l44ScarabRun(pr.ctx, pr); });
+async function l44ScarabRun(ctx, pr) {
+  const s = ctx.seat; const l = G.p.map((p, i) => i).flatMap(o => l41Gy(o).filter(isCreatureCard)); if (!l.length) return;
+  const c = (pr ? __R(ME, G, await pickFromList(l, `${pr.title}: ${'elige la carta de criatura que exilias'}`)) : bestBy(l, x => value(x) + (D(x).cmc || 0))); if (!c) return;
+  const d = D(c); moveCard(c, 'exile');
+  makeToken(s, { name: d.name, p: 4, t: 4, colors: ['B'], kws: (d.kw || []).slice(), type: 'Token ' + String(d.type_line || 'Creature').replace(/—.*$/, '').trim() + ' — Zombie', text: String(d.oracle_text || ''), img: d.img, imgL: d.imgL });
+  log(`${pn(s)} exilia ${cn(c)} y crea una ficha copia suya que es un Zombi negro 4/4.`, 'good');
+}
+L31_TWO['exile target creature card from a graveyard. create a token that\'s a copy of it, except it\'s a 4/4 black zombie'] = [{ k: 'l44ScarabAct' }];
 </script>
 
 <script src="/config.js"></script>

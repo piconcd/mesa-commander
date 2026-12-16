@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 16-12-2026, tras la **tanda 43** (catálogo de precons oficiales).
+Última actualización: 16-12-2026, tras la **tanda 44** (segunda tanda de cartas de los mazos `CDH`).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **44**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «44» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **45**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «45» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -81,25 +81,26 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 41 | Las cartas más jugadas en Commander (top 1.000 de EDHREC) que fallaban y los planeswalkers: costes alternativos (Force of Negation, Snuff Out…), pactos, emblemas, tutores, Seedborn Muse, Howling Mine, dioses de devoción, criaturas que se transforman en planeswalker… |
 | 42 | Apartado `CDH` con 12 mazos y 45 cartas de esos mazos (Kaalia, eminencia de Edgar Markov y The Ur-Dragon, Vivi, Y'shtola, Giada, Pantlaza, Kiki-Jiki, Coat of Arms, Tiamat…). |
 | 43 | Catálogo de 178 precons oficiales de Commander que cada jugador añade a sus mazos con un botón. No toca el motor de reglas: sus cartas no automatizadas se ven con «Comprobar cartas». |
+| 44 | Segunda tanda de `CDH`: 44 cartas más. Costes adicionales (Demand Answers, Savage Order, New Blood), habilidades que dependen de la partida (Lyse Hext, Angelic Field Marshal, Scion of Draco), disparos de daño de combate (Balefire Dragon, Gishath, Quartzwood Crasher, Norn's Decree), lanzar gratis (Etali, Descendants' Path, Rishkar's Expertise), cementerio (Meren, Afterlife from the Loam, Emeria Shepherd, From the Rubble), The Scarab God, Angel of Serenity, Call the Spirit Dragons… Sus nombres internos empiezan por `l44` (la 43 de los precons ya usa `l43`). |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 
 - Funcionan enteras: **21.724** · a medias: **7.526** · no hacen nada: **3.341**.
 - Del top 1.000 de EDHREC fallan **88**; del top 5.000, **1.462**.
 - Planeswalkers enteros: 114 de 320; quedan 260 habilidades de lealtad que se resuelven a mano.
-- Mazos `CDH`: de sus 725 cartas distintas, **95** aún tienen algo sin reconocer.
+- Mazos `CDH`: de sus 725 cartas distintas, **51** aún tienen algo sin reconocer.
 
 No publiques porcentajes de cobertura sin haberlos medido.
 
 ## 5. Próximos pasos (lo pendiente)
 
-1. **Segunda tanda de `CDH`** (las 95 cartas que faltan). Agrupadas por lo que necesitan:
+1. **Tercera tanda de `CDH`** (las 51 cartas que faltan; casi todas necesitan reglas nuevas del motor). Agrupadas por lo que necesitan:
    - Copiar hechizos o habilidades y disparos dobles: Dualcaster Mage, Narset's Reversal, Deflecting Swat, Twinning Staff, Veyran, Isshin, Delney.
-   - Lanzar desde biblioteca, cementerio o exilio: Bolas's Citadel, Underworld Breach, Six, Torrential Gearhulk, Rivaz, Kotis, Etali, Grenzo, Valgavoth.
+   - Lanzar desde biblioteca, cementerio o exilio: Bolas's Citadel, Underworld Breach, Six, Torrential Gearhulk, Emet-Selch, Rivaz, Kotis (la primera habilidad), Valgavoth.
    - Reemplazos y prevención de daño: Twinflame Tyrant, Gisela, Bloodletter of Aclazotz, Vorinclex, Mauhúr, Temple Altisaur, Serra the Benevolent.
    - Fases: Teferi, Master of Time. Estáticas especiales: Teferi, Time Raveler; Angelic Arbiter; Serra's Emissary.
    - Maná especial: Electro, Ashling, Klauth, Arena of Glory, Kessig Wolf Run.
-   - Y unas 50 sueltas (Aurelia, Balefire Dragon, The Scarab God, Lyse Hext, Angel of Serenity…).
+   - Y unas 20 sueltas (Master of Cruelties, Rith, The Skullspore Nexus, Sephara, Transpose, Sunfrill Imitator, Hunting Velociraptor, Welcome to . . ., Bronzebeak Foragers…). Lista completa en el informe `tanda44.md` de Miguel.
 2. **Lo que sigue fallando de lo más jugado** (fuera de `CDH`): Phyrexian Metamorph, Vesuva, Strionic Resonator, Dryad of the Ilysian Grove, Yavimaya, Mystic Forge, Veil of Summer, Puresteel Paladin, Clever Concealment… Casi todas necesitan copias, cambios de tipo de tierra, fases o lanzar desde la biblioteca.
 3. **Reglas grandes del motor** (ver `docs/rules-engine-migration.md`): capas, efectos de reemplazo generales, copias, fases. Desbloquearían muchas cartas de golpe, pero son trabajo largo y delicado.
 4. Planeswalkers: 260 habilidades de lealtad aún «a mano» (casi todas textos únicos). Falta también «hasta tu próximo turno, una criatura recibe −N/−N» (modificadores que duren hasta el siguiente turno).
