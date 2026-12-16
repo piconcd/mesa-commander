@@ -41,7 +41,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 | Voz | `server/voice.js` | WebRTC. |
 | Catálogo | `server/rules-catalog.mjs` | Descarga cada día las cartas Oracle de Scryfall (refresca los textos de los mazos) y el reglamento oficial (solo se guarda). |
 | Motor nativo nuevo | `server/engine/*.mjs` | Experimental, **no se usa**. No conectarlo sin que lo pidan. |
-| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **307** y pasan todas. |
+| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **308** y pasan todas. |
 | Planes del motor | `docs/rules-engine-migration.md`, `docs/migration-status.md` | Reglas grandes que faltan (capas, reemplazos…). |
 
 Detalles del modo servidor y de las convenciones del motor: ver `CLAUDE.md`.
@@ -82,7 +82,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 42 | Apartado `CDH` con 12 mazos y 45 cartas de esos mazos (Kaalia, eminencia de Edgar Markov y The Ur-Dragon, Vivi, Y'shtola, Giada, Pantlaza, Kiki-Jiki, Coat of Arms, Tiamat…). |
 | 43 | Catálogo de 178 precons oficiales de Commander que cada jugador añade a sus mazos con un botón. No toca el motor de reglas: sus cartas no automatizadas se ven con «Comprobar cartas». |
 | 44 | Segunda tanda de `CDH`: 44 cartas más. Costes adicionales (Demand Answers, Savage Order, New Blood), habilidades que dependen de la partida (Lyse Hext, Angelic Field Marshal, Scion of Draco), disparos de daño de combate (Balefire Dragon, Gishath, Quartzwood Crasher, Norn's Decree), lanzar gratis (Etali, Descendants' Path, Rishkar's Expertise), cementerio (Meren, Afterlife from the Loam, Emeria Shepherd, From the Rubble), The Scarab God, Angel of Serenity, Call the Spirit Dragons… Sus nombres internos empiezan por `l44` (la 43 de los precons ya usa `l43`). |
-| 45 | Voz con datos móviles: el servidor pide credenciales temporales al TURN de Cloudflare (`server/index.mjs`, variables `CLOUDFLARE_TURN_KEY_ID` y `CLOUDFLARE_TURN_API_TOKEN` en el `.env` de la Raspberry). Sin esas variables todo sigue igual. No toca `app/index.html`. |
+| 45 | Voz con datos móviles mediante un servidor TURN externo (Cloudflare). **Retirada**: no se llegó a activar y se deshizo (`git revert`); el problema de la voz con datos móviles sigue pendiente. |
 | 46 | Tercera tanda de `CDH`: 16 cartas más. Daño doblado o prevenido antes de hacerse, para que vínculo vital y daño de comandante cuenten bien (Twinflame Tyrant, Gisela, Temple Altisaur, Bloodletter of Aclazotz), disparos extra (Veyran, Isshin, Delney), maná rojo que no se pierde (Ashling, Electro), Mauhúr, Rith, The Skullspore Nexus, Hunting Velociraptor, Sephara, Torrential Gearhulk y el emblema de Serra the Benevolent. Nombres internos `l46`. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)

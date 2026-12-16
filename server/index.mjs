@@ -30,56 +30,6 @@ function sendTo(id, msg) {
   const ws = connections.get(id);
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
-// Tanda 45: Cloudflare Realtime TURN (optional). Players on mobile data usually sit behind carrier NAT and cannot reach
-// the others directly; TURN relays their audio. The browser tries the direct path first and only uses TURN when it
-// fails. The TURN key stays on the server (.env); browsers only get short-lived credentials, and only after logging in.
-// No new container and no router ports: Cloudflare runs the relay. Without the two variables nothing changes.
-const CF_TURN_KEY_ID = (process.env.CLOUDFLARE_TURN_KEY_ID || '').trim();
-const CF_TURN_API_TOKEN = (process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim();
-const CF_TURN_TTL = 86400; // credentials last 24 h
-const CF_TURN_REFRESH_MS = 6 * 3600 * 1000; // renewed every 6 h, so a handed-out credential is valid for at least 18 h
-const CF_TURN_RETRY_MS = 5 * 60 * 1000;
-let cfTurn = { servers: [], expires: 0 };
-// Keeps only well-formed stun:/turn:/turns: entries; drops port 53, which browsers refuse.
-function cleanCloudflareIce(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
-  for (const s of list) {
-    if (!s || typeof s !== 'object') continue;
-    const urls = (Array.isArray(s.urls) ? s.urls : [s.urls]).filter(u => typeof u === 'string' && u.length < 300 && /^(stun|turns?):[^\s]+$/.test(u) && !/:53(\?|$)/.test(u));
-    if (!urls.length) continue;
-    const isTurn = urls.some(u => /^turns?:/.test(u));
-    if (isTurn && (typeof s.username !== 'string' || typeof s.credential !== 'string' || !s.username || !s.credential)) continue;
-    out.push(isTurn ? { urls, username: s.username, credential: s.credential } : { urls });
-  }
-  return out;
-}
-async function refreshCloudflareTurn(fetchImpl = globalThis.fetch, now = Date.now) {
-  if (!CF_TURN_KEY_ID || !CF_TURN_API_TOKEN) return false;
-  try {
-    const res = await fetchImpl(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(CF_TURN_KEY_ID)}/credentials/generate-ice-servers`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${CF_TURN_API_TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttl: CF_TURN_TTL }),
-      signal: AbortSignal.timeout(15000)
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const servers = cleanCloudflareIce((await res.json())?.iceServers);
-    if (!servers.some(s => s.username)) throw new Error('the answer has no TURN server');
-    cfTurn = { servers, expires: now() + (CF_TURN_TTL - 3600) * 1000 };
-    return true;
-  } catch (e) {
-    console.error('Cloudflare TURN: could not get credentials (voice keeps working without TURN):', e.message);
-    return false;
-  }
-}
-function scheduleCloudflareTurn() {
-  if (!CF_TURN_KEY_ID || !CF_TURN_API_TOKEN) return;
-  refreshCloudflareTurn().then(ok => {
-    if (ok) console.log('Cloudflare TURN: credentials ready');
-    setTimeout(scheduleCloudflareTurn, ok ? CF_TURN_REFRESH_MS : CF_TURN_RETRY_MS).unref();
-  });
-}
 function voiceIceServers(id) {
   const servers = STUN_URLS.length ? [{ urls: STUN_URLS }] : [];
   if (TURN_URLS.length && TURN_SHARED_SECRET) {
@@ -88,10 +38,8 @@ function voiceIceServers(id) {
     const credential = crypto.createHmac('sha1', TURN_SHARED_SECRET).update(username).digest('base64');
     servers.push({ urls: TURN_URLS, username, credential });
   }
-  if (cfTurn.expires > Date.now()) servers.push(...cfTurn.servers);
   return servers;
 }
-scheduleCloudflareTurn();
 function broadcastVoice(msg, except = null) {
   for (const id of voiceRoom.keys()) if (id !== except) sendTo(id, msg);
 }
