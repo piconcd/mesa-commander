@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 16-12-2026, tras la **tanda 49** (primera tanda grande de cartas de los precons).
+Última actualización: 16-12-2026, tras la **tanda 50** (primera tanda grande de cartas de los precons).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **50**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «50» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **51**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «50» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -87,6 +87,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 47 | Sobrecarga (overload): el motor resolvía cualquier hechizo con sobrecarga como Cyclonic Rift (devolver a la mano todo lo que no controlas), así que Damn, Vandalblast o Mizzium Mortars con sobrecarga hacían eso. Ahora se lee el texto de la carta cambiando «target» por «each». 16 de las 27 cartas con sobrecarga funcionan; las otras 11 avisan de que hay que hacerlo a mano y salen en «Comprobar cartas». Los bots solo eligen la sobrecarga cuando les compensa (Damn no, si destruiría sus propias criaturas). Nombres internos `l47`. |
 | 48 | Precon «Planeswalker Party» (*Commander Masters*, Commodore Guff): de sus 85 cartas distintas, 31 tenían algo sin automatizar y ahora quedan 4. Contadores de lealtad (Commodore Guff, Gatewatch Beacon, Oath of Gideon, Forge of Heroes), habilidades de lealtad dos veces por turno (Oath of Teferi, The Chain Veil), impuestos y límites de ataque (Onakke Oathkeeper, Norn's Annex, Silent Arbiter, Promise of Loyalty, Teyo), planeswalkers que se convierten en criaturas (Sarkhan, Gideon Jura, Vronos, Sparkshaper Visionary), el emblema de Ajani, maná solo para planeswalkers o no criaturas (Interplanar Beacon, Narset, fichas de Guff) y habilidades que el motor leía a medias (Jace Beleren +2, Teyo +1, Guff −3, Ajani −2, Vronos −2, Oath of Teferi…). También arregla la regla de leyendas para las copias «no legendarias». Nombres internos `l48`. |
 | 49 | Precons, primera tanda grande: las cartas que aparecen en más precons y fallaban. De las 6.583 cartas distintas de los 178 precons, las que tienen algo sin automatizar bajan de 2.343 a **2.285** (58 cartas, que suman 271 apariciones en los mazos). Tierras Thriving (entran giradas y eligen color), maldiciones (las auras que encantan a un jugador iban al cementerio: Curse of Opulence, Verbosity, Disturbance, Bounty, Shallow Graves, Chaos, the Forsaken, Predation), Return to Dust, Kher Keep, Magmaquake, Arasta, Martial Impetus, Duelist's Heritage, Myr Battlesphere, Agitator Ant, Orzhov Advokist, Aether Gale, Bloodthirsty Blade, Hoofprints of the Stag, Storm Herd, Gaze of Granite, Duneblast, Commander's Insignia, Rites of Flourishing y más. Informe: `tanda49.md` de Miguel. |
+| 50 | Precons, segunda tanda grande: habilidades con {X} en el coste (Steel Hellkite, Kessig Wolf Run, Drana…), Oblivion Stone, Tragic Arrogance, Cataclysmic Gearhulk, Dockside Extortionist, Homeward Path, tierras de almacenamiento y unas 80 más. Precons que fallan: 2.285 a **2.184** (101 cartas). Probado con 3 partidas de 4 bots sin errores. Informe: `tanda50.md` de Miguel. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 
@@ -94,7 +95,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 - Del top 1.000 de EDHREC fallan **88**; del top 5.000, **1.462**.
 - Planeswalkers enteros: 114 de 320; quedan 260 habilidades de lealtad que se resuelven a mano.
 - Mazos `CDH`: de sus 725 cartas distintas, **35** aún tienen algo sin reconocer.
-- Precons (`PRECON_CATALOG`, 178 mazos): de sus 6.583 cartas distintas, **2.285** aún tienen algo sin automatizar (tras la tanda 49).
+- Precons (`PRECON_CATALOG`, 178 mazos): de sus 6.583 cartas distintas, **2.184** aún tienen algo sin automatizar (tras la tanda 50).
 
 No publiques porcentajes de cobertura sin haberlos medido.
 
