@@ -29123,6 +29123,301 @@ function l50Line4(a, l) {
 }
 { const _el50d = eoeLine; eoeLine = function (a, l, PE) { try { if (l50Line4(a, l)) return true; } catch (e) { console.error('l50Line4', l, e); } return _el50d.apply(this, arguments); }; }
 { const _oe50c = onEnter; onEnter = function (c) { try { if (c && G && AB(c).l50Realm2) { const n = G.p.reduce((q, p) => q + p.gy.filter(id => { const d = D(G.cards[id]); return /\b(instant|sorcery)\b/i.test(d.type_line || ''); }).length, 0); if (n) { addCounters(c, n, 'p1', true); log(`${cn(c)} entra con ${n} contador${n === 1 ? '' : 'es'} +1/+1.`); } } } catch (e) { console.error(e); } return _oe50c.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 51: precons, the «easy» cards (one sentence the engine did not read). Sacrificed-creature amounts,
+   «any target» damage with a count, top-of-library digs, mass returns, anthems by type and more.
+   ===================================================================== */
+const l51Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 51', e); return undefined; } };
+// the last sacrificed permanent (its power, toughness and mana value as it last existed)
+{ const _sa51 = sacrifice; sacrifice = function (c) { try { if (c && c.zone === 'bf' && G) G.l51Sac = { p: isCreature(c) ? Math.max(0, P(c)) : 0, t: isCreature(c) ? Math.max(0, T(c)) : 0, mv: D(c).cmc || 0, turn: G.turnsTaken }; } catch (e) { } return _sa51.apply(this, arguments); }; }
+const l51SacV = (ctx, k) => { const s = G.l51Sac; if (k === 'p' && ctx && ctx.sacP) return ctx.sacP; if (k === 'mv' && ctx && ctx.sacMv) return ctx.sacMv; return s ? s[k] || 0 : 0; };
+
+/* ---------- damage to any target, with an amount the card counts ---------- */
+const L51_N = {
+  sacP: ctx => l51SacV(ctx, 'p'), sacMv: ctx => l51SacV(ctx, 'mv'),
+  dogs: ctx => permsOf(ctx.seat).filter(c => isCreature(c) && l42Typ(c, 'dog')).length,
+  elementals: ctx => permsOf(ctx.seat).filter(c => isCreature(c) && l42Typ(c, 'elemental')).length,
+  spells: ctx => G.p[ctx.seat].castThisTurn || 0,
+  selfP1: ctx => { const s = l50Src(ctx); return s && s.zone === 'bf' ? s.cnt.p1 || 0 : 0; }
+};
+function* l51AnyGen(s, op, ctx) {
+  const n = L51_N[op.n] ? L51_N[op.n](ctx) : (+op.n || 0); const src = l50Src(ctx); if (n <= 0) { log('No hace daño (la cantidad es 0).'); return; }
+  const cards = permsAll().filter(c => (isCreature(c) || isPW(c)) && !l27Hexp(c, s) && (!op.plOnly));
+  const pls = aliveSeats().filter(o => op.oppOnly ? o !== s : true);
+  const aiT = () => { const k = bestBy(cards.filter(c => c.ctl !== s && isCreature(c) && toughLeft(c) <= n && !hasKw(c, 'indestructible')), c => value(c) * threatOf(c.ctl)); return k && value(k) >= 3 && !op.plOnly ? { card: k } : { pl: weakestOpp(s) }; };
+  let tgt;
+  if (isBotSeat(s) || !canAskSeat(s)) tgt = aiT();
+  else {
+    const labels = pls.map(o => o === s ? 'A ti' : pn(o)); if (cards.length && !op.plOnly) labels.push('Una criatura o planeswalker');
+    const i = yield { t: 'ask', o: s, title: `${(src && D(src) && D(src).name) || 'Daño'}: ¿a quién haces ${n} de daño?`, labels, ai: () => 0 };
+    if (i == null || i < 0) return;
+    if (i < pls.length) tgt = { pl: pls[i] }; else { const c = yield { t: 'pick', o: s, list: cards, title: `Elige el objetivo (${n} de daño)`, ai: l => l[0] }; if (!c) return; tgt = { card: c }; }
+  }
+  if (!tgt) return;
+  if (tgt.pl != null && alive(tgt.pl)) { damagePlayer(tgt.pl, n, src); log(`${src ? cn(src) : 'El efecto'} hace ${n} de daño a ${pn(tgt.pl)}.`); }
+  else if (tgt.card && tgt.card.zone === 'bf') { dealDamage(tgt.card, n, src); log(`${src ? cn(src) : 'El efecto'} hace ${n} de daño a ${cn(tgt.card)}.`); sba(); }
+}
+l50Ch('l51Any', o => `Hacer daño a cualquier objetivo (${({ sacP: 'la fuerza de la criatura sacrificada', sacMv: 'el valor de maná del artefacto sacrificado', dogs: 'tus Perros', elementals: 'tus Elementales', spells: 'los hechizos lanzados este turno', selfP1: 'sus contadores +1/+1' })[o.n] || o.n})`, l51AnyGen);
+
+/* ---------- simple operations ---------- */
+const l51Mine = (ctx, f) => permsOf(ctx.seat).filter(f);
+l50Simple('l51GainSacT', 'Ganas vidas igual a la resistencia de la criatura sacrificada', (op, ctx) => { const n = l51SacV(ctx, 't'); if (n) { gainLife(ctx.seat, n); log(`${pn(ctx.seat)} gana ${n} vidas.`); } });
+l50Simple('l51TokSac', o => `Crear fichas según la ${o.v === 't' ? 'resistencia' : 'fuerza'} de la criatura sacrificada`, (op, ctx) => { const n = l51SacV(ctx, op.v); if (!n) return; const a = parseEffects(op.tok.replace('{n}', n)); runOpsAI(a, { seat: ctx.seat, src: l50Src(ctx) }); });
+l50Simple('l51PumpSac', 'Obtiene +X/+0 hasta el final del turno (X = fuerza de la criatura sacrificada)', (op, ctx) => { const src = l50Src(ctx); const n = l51SacV(ctx, 'p'); if (src && src.zone === 'bf' && n) { src.tp = (src.tp || 0) + n; log(`${cn(src)} obtiene +${n}/+0 hasta el final del turno.`); } });
+l50Simple('l51GainGreatT', 'Ganas vidas igual a la mayor resistencia entre tus otras criaturas', (op, ctx) => { const src = l50Src(ctx); const n = Math.max(0, ...permsOf(ctx.seat).filter(c => isCreature(c) && (!src || c.id !== src.id)).map(T)); if (n) { gainLife(ctx.seat, n); log(`${pn(ctx.seat)} gana ${n} vidas.`); } });
+l50Simple('l51RetAll', o => `Devolver todas las cartas ${o.desc} de tu cementerio ${o.to === 'bf' ? 'al campo de batalla' : 'a tu mano'}`, (op, ctx) => {
+  const s = ctx.seat; const l = G.p[s].gy.map(id => G.cards[id]).filter(c => op.f(c)); for (const c of l) moveCard(c, op.to, op.to === 'bf' ? { ctl: s } : undefined);
+  log(`${pn(s)} devuelve ${l.length} carta${l.length === 1 ? '' : 's'} ${op.to === 'bf' ? 'al campo de batalla' : 'a su mano'}.`);
+});
+l50Simple('l51Glory', 'Exiliar todos los Zombis y devolver al campo todas las criaturas Humano de tu cementerio', (op, ctx) => { const s = ctx.seat; const z = permsAll().filter(c => isCreature(c) && l42Typ(c, 'zombie')); for (const c of z) moveCard(c, 'exile'); const h = G.p[s].gy.map(id => G.cards[id]).filter(c => isCreatureCard(c) && l42Typ(c, 'human')); for (const c of h) moveCard(c, 'bf', { ctl: s }); log(`Se exilian ${z.length} Zombis y vuelven ${h.length} Humanos.`); });
+l50Simple('l51Elspeth', 'Destruir todos los demás permanentes excepto tierras y fichas', (op, ctx) => { const src = l50Src(ctx); const l = permsAll().filter(c => !isLand(c) && !c.token && (!src || c.id !== src.id)); for (const c of l) destroy(c); log(`Se destruyen ${l.length} permanentes.`, 'bad'); sba(); });
+l50Simple('l51ExileOppGy', 'Exiliar los cementerios de todos los oponentes', (op, ctx) => { for (const o of oppsOf(ctx.seat)) for (const id of G.p[o].gy.slice()) moveCard(G.cards[id], 'exile'); log('Se exilian los cementerios de los oponentes.'); });
+l50Simple('l51DestroyAllExcept', 'Destruir todos los permanentes excepto artefactos y tierras', () => { const l = permsAll().filter(c => !isLand(c) && !isType(c, 'artifact')); for (const c of l) destroy(c); log(`Se destruyen ${l.length} permanentes.`, 'bad'); sba(); });
+l50Simple('l51Coin', 'Lanzar una moneda: si ganas, destruir todos los permanentes que no son tierra', (op, ctx) => { const win = rnd(2) === 0; log(`${pn(ctx.seat)} lanza una moneda y ${win ? 'gana' : 'pierde'}.`); if (win) { const l = permsAll().filter(c => !isLand(c)); for (const c of l) destroy(c); log(`Se destruyen ${l.length} permanentes.`, 'bad'); sba(); } });
+l50Simple('l51Food', 'Crear una Comida por cada oponente', (op, ctx) => { const n = oppsOf(ctx.seat).length; if (n) runOpsAI(parseEffects(`create ${n} food tokens`), { seat: ctx.seat, src: l50Src(ctx) }); });
+l50Simple('l51Thicket', 'Robar dos cartas si controlas la criatura de mayor fuerza (o empatada)', (op, ctx) => { const s = ctx.seat; const mx = Math.max(0, ...permsAll().filter(isCreature).map(P)); if (permsOf(s).some(c => isCreature(c) && P(c) >= mx) && permsAll().some(isCreature)) { drawCards(s, 2); log(`${pn(s)} roba dos cartas.`); } });
+l50Simple('l51Cosmos', 'Robar una carta si tienes más vidas que al empezar; si no, ganar 2 vidas', (op, ctx) => { const s = ctx.seat; if (G.p[s].life > (G.p[s].startLife || 40)) { drawCards(s, 1); log(`${pn(s)} roba una carta.`); } else gainLife(s, 2); });
+l50Simple('l51Linvala', 'Si un oponente tiene más vidas que tú, ganas 5 vidas', (op, ctx) => { const s = ctx.seat; if (oppsOf(s).some(o => G.p[o].life > G.p[s].life)) gainLife(s, 5); });
+l50Simple('l51BottomSelf', 'Poner esta carta en el fondo de la biblioteca de su propietario', (op, ctx) => { const c = l50Src(ctx); if (c && (c.zone === 'gy' || c.zone === 'exile')) { const o = c.owner; moveCard(c, 'lib'); const L = G.p[o].lib; const i = L.indexOf(c.id); if (i >= 0) { L.splice(i, 1); L.push(c.id); } log(`${cn(c)} va al fondo de la biblioteca de ${pn(o)}.`); } });
+l50Simple('l51EnterMine', o => o.draw ? 'Poner un contador +1/+1 en cada criatura tuya que entró este turno; si son dos o más, robar una carta' : 'Poner un contador +1/+1 en cada criatura tuya que entró este turno', (op, ctx) => { const l = permsOf(ctx.seat).filter(c => isCreature(c) && c.l50EnT === G.turnsTaken); for (const c of l) addCounters(c, 1, 'p1', true); log(`${l.length} criatura${l.length === 1 ? '' : 's'} recibe${l.length === 1 ? '' : 'n'} un contador +1/+1.`); if (op.draw && l.length >= 2) drawCards(ctx.seat, 1); });
+l50Simple('l51RevealUntil', o => `Revelar hasta una carta de ${o.ty === 'artifact' ? 'artefacto' : 'criatura'}`, (op, ctx) => {
+  const s = ctx.seat; const p = G.p[s]; const rev = []; let got = null;
+  while (p.lib.length) { const c = G.cards[p.lib.shift()]; if (isType(c, op.ty) || (op.ty === 'creature' && isCreatureCard(c))) { got = c; break; } rev.push(c); }
+  for (const c of shuffle(rev)) p.lib.push(c.id); if (!got) { log(`${pn(s)} no encuentra ninguna.`); return; }
+  got.zone = 'lib'; p.lib.unshift(got.id);
+  if (op.to === 'bf') { moveCard(got, 'bf', { ctl: s }); log(`${pn(s)} revela ${cn(got)} y la pone en el campo de batalla.`); if (op.dmgMv) { const n = D(got).cmc || 0; if (n) { damagePlayer(s, n, l50Src(ctx)); log(`${pn(s)} recibe ${n} de daño.`); } } }
+  else { moveCard(got, 'hand'); log(`${pn(s)} revela ${cn(got)} y la pone en su mano.`); }
+});
+l50Simple('l51EngineerTutor', 'Buscar una carta de artefacto y ponerla en tu cementerio', (op, ctx) => { const s = ctx.seat; const p = G.p[s]; const c = bestBy(p.lib.map(id => G.cards[id]).filter(c => isType(c, 'artifact')), value); if (c) { moveCard(c, 'gy'); log(`${pn(s)} pone ${cn(c)} en su cementerio.`); } shuffle(p.lib); });
+l50Simple('l51Scope', 'Buscar hasta X tierras básicas (X = jugadores con al menos dos tierras más que tú) y ponerlas en el campo', (op, ctx) => { const s = ctx.seat; const mine = permsOf(s).filter(isLand).length; const n = aliveSeats().filter(o => permsOf(o).filter(isLand).length >= mine + 2).length; if (!n) { log('Ningún jugador tiene dos tierras más que tú.'); return; } const b = parseEffects('search your library for up to two basic land cards, put them onto the battlefield, then shuffle'); runOpsAI(b.map(o => o.k === 'ramp' ? Object.assign({}, o, { n }) : o), { seat: s, src: l50Src(ctx) }); });
+l50Simple('l51Sisay', 'Buscar un permanente legendario con valor de maná menor que la fuerza de Sisay y ponerlo en el campo', (op, ctx) => { const s = ctx.seat, src = l50Src(ctx); const mx = src && src.zone === 'bf' ? P(src) : 0; const p = G.p[s]; const c = bestBy(p.lib.map(id => G.cards[id]).filter(c => isPermDef(D(c)) && /legendary/i.test(D(c).type_line || '') && (D(c).cmc || 0) < mx), value); if (c) { moveCard(c, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(c)} en el campo de batalla.`); } shuffle(p.lib); });
+// look at the top N cards and put one onto the battlefield (Mayael, Muzzio)
+function* l51DigGen(s, op, ctx) {
+  const p = G.p[s]; const n = op.n === 'artMv' ? Math.max(0, ...permsOf(s).filter(c => isType(c, 'artifact')).map(c => D(c).cmc || 0)) : op.n; if (!n) return;
+  const top = p.lib.slice(0, n).map(id => G.cards[id]); const ok = top.filter(op.k2 === 'pow5' ? (c => isCreatureCard(c) && (+D(c).power || 0) >= 5) : (c => isType(c, 'artifact')));
+  let pick = null; if (ok.length) pick = yield { t: 'pick', o: s, list: ok, may: true, title: `Elige la carta que pones en el campo de batalla (miras ${n})`, ai: l => bestBy(l, value) };
+  p.lib.splice(0, top.length); const rest = top.filter(c => c !== pick); for (const c of (op.rand ? shuffle(rest) : rest)) p.lib.push(c.id);
+  if (pick) { pick.zone = 'lib'; p.lib.unshift(pick.id); moveCard(pick, 'bf', { ctl: s }); log(`${pn(s)} pone ${cn(pick)} en el campo de batalla.`); } else log(`${pn(s)} no pone ninguna carta.`);
+}
+l50Ch('l51Dig', o => o.k2 === 'pow5' ? 'Mirar las cinco primeras: puedes poner una criatura de fuerza 5 o más en el campo' : 'Mirar las X primeras: puedes poner un artefacto en el campo', l51DigGen);
+// a player exiles a card from their own graveyard (Relic of Progenitus, Scrabbling Claws)
+const l51RelicT = s => bestBy(aliveSeats().filter(q => q !== s && G.p[q].gy.length), q => G.p[q].gy.reduce((a, id) => a + value(G.cards[id]), 0));
+function* l51GyExileGen(s, op, ctx) {
+  const o = l51RelicT(s); const tgt = isBotSeat(s) || !canAskSeat(s) ? o : (yield { t: 'ask', o: s, title: 'Elige el jugador que exilia una carta de su cementerio', labels: aliveSeats().map(pn), ai: () => 0 }) ;
+  const pl = typeof tgt === 'number' && !(isBotSeat(s) || !canAskSeat(s)) ? aliveSeats()[tgt] : tgt; if (pl == null || !G.p[pl].gy.length) return;
+  const list = G.p[pl].gy.map(id => G.cards[id]); const c = yield { t: 'pick', o: pl, list, title: 'Elige la carta de tu cementerio que exilias', ai: l => bestBy(l, c => -value(c)) };
+  const x = c || list[0]; moveCard(x, 'exile'); log(`${pn(pl)} exilia ${cn(x)} de su cementerio.`);
+}
+l50Ch('l51GyExile', 'Un jugador objetivo exilia una carta de su cementerio', l51GyExileGen, (s) => isBotSeat(s) || !canAskSeat(s) ? [l51RelicT(s)].filter(x => x != null) : aliveSeats());
+
+/* ---------- with a target ---------- */
+l50TgOp('l51GainPowT', 'myCre', 'Ganas vidas igual a la fuerza de una criatura objetivo que controlas', (op, ctx, t) => { const n = Math.max(0, P(t)); if (n) { gainLife(ctx.seat, n); log(`${pn(ctx.seat)} gana ${n} vidas.`); } }, (op, ctx) => bestBy(permsOf(ctx.seat).filter(isCreature), P) || null);
+l50TgOp('l51CtrP1', 'myCre', 'Poner contadores +1/+1 en una criatura objetivo', (op, ctx, t) => { const n = op.n === 'bobble' ? permsOf(ctx.seat).filter(c => l42Typ(c, 'bobblehead')).length : op.n === 'sacP' ? l51SacV(ctx, 'p') : +op.n || 1; if (n) { addCounters(t, n, 'p1', true); log(`${cn(t)} recibe ${n} contador${n === 1 ? '' : 'es'} +1/+1.`); } if (op.god) { (t.addTypes ||= []).push('God'); } if (op.gainSac) { const g = l51SacV(ctx, 'p'); if (g) gainLife(ctx.seat, g); } });
+l50TgOp('l51PumpGates', 'cre', 'Una criatura objetivo obtiene +X/+X (X = tus Puertas)', (op, ctx, t) => { const n = permsOf(ctx.seat).filter(c => l42Typ(c, 'gate')).length; if (n) { t.tp = (t.tp || 0) + n; t.tt = (t.tt || 0) + n; log(`${cn(t)} obtiene +${n}/+${n} hasta el final del turno.`); } });
+l50TgOp('l51Shrink', 'cre', 'Una criatura objetivo obtiene -X/-X (X = el doble de tus fichas de Sangre)', (op, ctx, t) => { const n = 2 * permsOf(ctx.seat).filter(c => c.token && /\bblood\b/i.test(D(c).name || c.n || '')).length; if (n) { t.tp = (t.tp || 0) - n; t.tt = (t.tt || 0) - n; log(`${cn(t)} obtiene -${n}/-${n} hasta el final del turno.`); sba(); } });
+l50TgOp('l51DmgCtr', 'cre', 'Hace daño a una criatura objetivo igual a sus contadores +1/+1', (op, ctx, t) => { const src = l50Src(ctx); const n = src && src.zone === 'bf' ? src.cnt.p1 || 0 : 0; if (n) { dealDamage(t, n, src); log(`${cn(src)} hace ${n} de daño a ${cn(t)}.`); sba(); } });
+l50TgOp('l51ArtDraw', 'perm', 'Destruir hasta un artefacto objetivo; su controlador roba una carta', (op, ctx, t) => { if (!isType(t, 'artifact')) return; const o = t.ctl; destroy(t); log(`Se destruye ${cn(t)}; ${pn(o)} roba una carta.`); drawCards(o, 1); }, (op, ctx) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && isType(c, 'artifact') && !l27Hexp(c, ctx.seat)), value) || null);
+X26_HARM.add('l51Shrink'); X26_HARM.add('l51DmgCtr'); X26_HARM.add('l51ArtDraw');
+l50TgOp('l51Valk', 'cre', 'Si esa criatura muere este turno, vuelve al campo bajo tu control', (op, ctx, t) => { t.l51Ret = { t: G.turnsTaken, s: ctx.seat, tapped: !!op.tapped }; log(`Si ${cn(t)} muere este turno, vuelve al campo bajo el control de ${pn(ctx.seat)}.`); }, (op, ctx) => bestBy(permsAll().filter(c => isCreature(c) && (!ctx.src || c.id !== ctx.src.id) && (op.mineArt ? c.ctl === ctx.seat && isType(c, 'artifact') : true)), c => value(c) + (c.ctl !== ctx.seat ? 2 : 0) + (c.atk != null || c.blocking != null ? 3 : 0)) || null);
+{ const _mc51 = moveCard; moveCard = function (c, to) { const from = c && c.zone; const r = _mc51.apply(this, arguments); try { if (G && c && from === 'bf' && c.zone === 'gy' && c.l51Ret && c.l51Ret.t === G.turnsTaken && !c.token) { const q = c.l51Ret; c.l51Ret = null; if (alive(q.s)) { _mc51(c, 'bf', { ctl: q.s }); if (q.tapped) c.tapped = true; log(`${cn(c)} vuelve al campo de batalla bajo el control de ${pn(q.s)}.`); } } } catch (e) { console.error(e); } return r; }; }
+L50_BOT['Adarkar Valkyrie'] = [[/./, (s) => permsAll().some(c => isCreature(c) && c.ctl !== s && (c.atk != null || c.blocking != null || c.dmg >= T(c)))]];
+L50_BOT['Boompile'] = [[/./, (s) => { const f = x => !isLand(x); return l50OppVal(s, f) > l50OwnVal(s, f) + 12; }]];
+L50_BOT['Scourglass'] = [[/./, (s) => { const f = x => !isLand(x) && !isType(x, 'artifact'); return l50OppVal(s, f) > l50OwnVal(s, f) + 10; }]];
+L50_BOT['Elspeth Tirel'] = [];
+
+/* ---------- sentences ---------- */
+const l51IsT = (c, t) => isCreatureCard(c) && l42Typ(c, t);
+Object.assign(L31_TWO, {
+  "~ deals damage equal to the sacrificed creature's power to target player or planeswalker": [{ k: 'l51Any', n: 'sacP', plOnly: true, oppOnly: true }],
+  "~ deals damage equal to the sacrificed artifact's mana value to any target": [{ k: 'l51Any', n: 'sacMv' }],
+  "~ deals damage to any target equal to the number of dogs you control. you gain life equal to the number of cats you control": [{ k: 'l51Any', n: 'dogs' }, { k: 'l51GainCats' }],
+  'it deals damage to any target equal to the number of elementals you control': [{ k: 'l51Any', n: 'elementals' }],
+  "it deals damage equal to the number of spells you've cast this turn to any target": [{ k: 'l51Any', n: 'spells' }],
+  "you gain life equal to the sacrificed creature's toughness": [{ k: 'l51GainSacT' }],
+  "create x 2/2 black zombie creature tokens, where x is the sacrificed creature's power": [{ k: 'l51TokSac', v: 'p', tok: 'create {n} 2/2 black zombie creature tokens' }],
+  "create x 1/1 green saproling creature tokens, where x is the sacrificed creature's toughness": [{ k: 'l51TokSac', v: 't', tok: 'create {n} 1/1 green saproling creature tokens' }],
+  "~ gets +x/+0 until end of turn, where x is the sacrificed creature's power": [{ k: 'l51PumpSac' }],
+  "you gain x life and put x +1/+1 counters on target creature you control, where x is the sacrificed creature's power": [{ k: 'l51CtrP1', n: 'sacP', gainSac: true }],
+  'you gain life equal to the greatest toughness among other creatures you control': [{ k: 'l51GainGreatT' }],
+  'you may gain life equal to the power of target creature you control': [{ k: 'l51GainPowT' }],
+  'return all instant and sorcery cards from your graveyard to your hand': [{ k: 'l51RetAll', desc: 'de instantáneo y conjuro', to: 'hand', f: c => /\b(instant|sorcery)\b/i.test(D(c).type_line || '') }],
+  'return all knight creature cards from your graveyard to the battlefield': [{ k: 'l51RetAll', desc: 'de criatura Caballero', to: 'bf', f: c => l51IsT(c, 'knight') }],
+  'return all doctor cards from your graveyard to your hand': [{ k: 'l51RetAll', desc: 'de Doctor', to: 'hand', f: c => l42Typ(c, 'doctor') }],
+  'exile all zombies, then return all human creature cards from your graveyard to the battlefield': [{ k: 'l51Glory' }],
+  'destroy all other permanents except for lands and tokens': [{ k: 'l51Elspeth' }],
+  "exile all opponents' graveyards": [{ k: 'l51ExileOppGy' }],
+  'destroy all permanents except for artifacts and lands': [{ k: 'l51DestroyAllExcept' }],
+  'flip a coin. if you win the flip, destroy all nonland permanents': [{ k: 'l51Coin' }],
+  'create a number of food tokens equal to the number of opponents you have': [{ k: 'l51Food' }],
+  'draw two cards if you control the creature with the greatest power or tied for the greatest power': [{ k: 'l51Thicket' }],
+  'draw a card if your life total is greater than your starting life total. otherwise, you gain 2 life': [{ k: 'l51Cosmos' }],
+  'if an opponent has more life than you, you gain 5 life': [{ k: 'l51Linvala' }],
+  "put it on the bottom of its owner's library": [{ k: 'l51BottomSelf' }],
+  'put a +1/+1 counter on each creature that entered the battlefield under your control this turn': [{ k: 'l51EnterMine' }],
+  'put a +1/+1 counter on each creature you control that entered this turn. if you put two or more +1/+1 counters on creatures this way, draw a card': [{ k: 'l51EnterMine', draw: true }],
+  'reveal cards from the top of your library until you reveal a creature card. put that card into your hand and the rest on the bottom of your library in a random order': [{ k: 'l51RevealUntil', ty: 'creature', to: 'hand' }],
+  'reveal cards from the top of your library until you reveal an artifact card. put that card onto the battlefield and the rest on the bottom of your library in a random order. ~ deals damage to you equal to that card\'s mana value': [{ k: 'l51RevealUntil', ty: 'artifact', to: 'bf', dmgMv: true }],
+  'you may search your library for an artifact card, put it into your graveyard, then shuffle': [{ k: 'l51EngineerTutor' }],
+  'search your library for up to x basic land cards, where x is the number of players who control at least two more lands than you. put those cards onto the battlefield, then shuffle': [{ k: 'l51Scope' }],
+  "search your library for a legendary permanent card with mana value less than ~'s power, put that card onto the battlefield, then shuffle": [{ k: 'l51Sisay' }],
+  'look at the top five cards of your library. you may put a creature card with power 5 or greater from among them onto the battlefield. put the rest on the bottom of your library in any order': [{ k: 'l51Dig', n: 5, k2: 'pow5' }],
+  'look at the top x cards of your library, where x is the greatest mana value among artifacts you control. you may put an artifact card from among them onto the battlefield. put the rest on the bottom of your library in any order': [{ k: 'l51Dig', n: 'artMv', k2: 'art' }],
+  'target player exiles a card from their graveyard': [{ k: 'l51GyExile' }],
+  'put x +1/+1 counters on target creature, where x is the number of bobbleheads you control': [{ k: 'l51CtrP1', n: 'bobble' }],
+  'target legendary creature becomes a god in addition to its other types. put a +1/+1 counter on it': [{ k: 'l51CtrP1', n: 1, god: true }],
+  'target creature gets +x/+x until end of turn, where x is the number of gates you control': [{ k: 'l51PumpGates' }],
+  'target creature gets -x/-x until end of turn, where x is twice the number of blood tokens you control': [{ k: 'l51Shrink' }],
+  '~ deals damage to target creature equal to the number of +1/+1 counters on ~': [{ k: 'l51DmgCtr' }],
+  'destroy up to one target artifact. if an artifact is destroyed this way, its controller draws a card': [{ k: 'l51ArtDraw' }],
+  'when target creature other than ~ dies this turn, return that card to the battlefield under your control': [{ k: 'l51Valk' }],
+  'choose another target artifact creature you control. when that creature dies this turn, return it to the battlefield tapped under your control': [{ k: 'l51Valk', tapped: true, mineArt: true }],
+  'create two 1/1 white soldier creature tokens that are tapped and attacking': () => { const a = parseEffects("create a 1/1 white soldier creature token that's tapped and attacking"); return a.length ? [...a, ...a] : null; },
+  'it deals 1 damage to each other creature': [{ k: 'l50DmgOthers', n: 1 }],
+  'you create a blood token': () => { const a = parseEffects('create a blood token'); return a.length ? a : null; },
+  'you may investigate': () => { const a = parseEffects('investigate'); return a.length ? a : null; }
+});
+l50Simple('l51GainCats', 'Ganas vidas igual al número de Gatos que controlas', (op, ctx) => { const n = permsOf(ctx.seat).filter(c => isCreature(c) && l42Typ(c, 'cat')).length; if (n) gainLife(ctx.seat, n); });
+
+/* ---------- statics: anthems by type, keyword grants, forced attacks, creatures entering tapped ---------- */
+const L51_LORD = {
+  'Death Baron': { f: (c, x) => c !== x && (l42Typ(c, 'skeleton') || l42Typ(c, 'zombie')), p: 1, t: 1, kw: 'deathtouch', other: c => l42Typ(c, 'zombie') },
+  'Mist Dancer': { f: (c, x) => c !== x && l42Typ(c, 'merfolk'), p: 1, t: 0, kw: 'flying' },
+  'I.K.S. Negh\'Var, Imperial Flagship': { f: c => l42Typ(c, 'klingon') || l42Typ(c, 'warrior'), p: 0, t: 0, kw: 'vigilance' }
+};
+let l51Busy = false;
+const l51Lords = c => { const r = []; if (l51Busy || !G || !c || c.zone !== 'bf' || !isCreature(c)) return r; l51Busy = true; try { for (const x of permsOf(c.ctl)) { const L = AB(x).l51Lord; if (L && x.id !== c.id && L.f(c, x)) r.push(L); else if (L && x.id === c.id && L.f(c, {}) && !L.other) r.push(L); } } finally { l51Busy = false; } return r; };
+{ const _an51 = anthemFor; anthemFor = function (c) { const r = _an51.apply(this, arguments); try { const L = l51Lords(c); if (L.length) { const a = Array.isArray(r) ? r.slice() : [0, 0]; for (const q of L) { a[0] += q.p; a[1] += q.t; } return a; } } catch (e) { } return r; }; }
+{ const _kw51 = eoeKw; eoeKw = function (c, k) { if (_kw51(c, k)) return true; try { if (l51Lords(c).some(q => q.kw === k)) return true; } catch (e) { } return false; }; }
+{ const _bt51 = beginTurn; beginTurn = function (s) { const r = _bt51.apply(this, arguments); try { if (G && oppsOf(s).some(o => permsOf(o).some(x => AB(x).l51Turtle))) G.forceAttack = G.turnsTaken; } catch (e) { } return r; }; }
+{ const _mc51b = moveCard; moveCard = function (c, to) { const from = c && c.zone; const r = _mc51b.apply(this, arguments); try { if (G && c && from !== 'bf' && c.zone === 'bf' && isCreature(c) && permsAll().some(x => AB(x).l51Floor)) c.tapped = true; } catch (e) { } return r; }; }
+function l51Line(a, l) {
+  const t = l29T(l);
+  if (/^skeletons you control and other zombies you control get \+1\/\+1 and have deathtouch\.?$/.test(t)) return l31Flag(a, 'l51Lord', L51_LORD['Death Baron']);
+  if (/^other merfolk you control get \+1\/\+0 and have flying\.?$/.test(t)) return l31Flag(a, 'l51Lord', L51_LORD['Mist Dancer']);
+  if (/^klingons and warriors you control have vigilance\.?$/.test(t)) return l31Flag(a, 'l51Lord', L51_LORD['I.K.S. Negh\'Var, Imperial Flagship']);
+  if (/^creatures your opponents control attack each combat if able\.?$/.test(t)) return l31Flag(a, 'l51Turtle', true);
+  if (/^creatures enter tapped\.?$/.test(t)) return l31Flag(a, 'l51Floor', true);
+  return false;
+}
+{ const _el51 = eoeLine; eoeLine = function (a, l, PE) { try { if (l51Line(a, l)) return true; } catch (e) { console.error('l51Line', l, e); } return _el51.apply(this, arguments); }; }
+
+/* ---------- second part: graveyard picks, equipment, tokens by count ---------- */
+L51_N.tokens = ctx => permsOf(ctx.seat).filter(c => c.token && isCreature(c)).length;
+// choose a card from a graveyard and move it (Elena, Soul of Windgrace, Unholy Grotto, Hua Tuo, Mistveil Plains…)
+function* l51GyPickGen(s, op, ctx) {
+  const zones = op.from === 'any' ? aliveSeats() : [s]; let list = [];
+  for (const o of zones) list.push(...G.p[o].gy.map(id => G.cards[id]));
+  if (op.hand) list.push(...G.p[s].hand.map(id => G.cards[id]));
+  list = list.filter(c => op.f(c)); if (!list.length) { log('No hay ninguna carta válida.'); return; }
+  const c = yield { t: 'pick', o: s, list, may: !!op.may, title: op.title, ai: l => bestBy(l, op.ai || value) };
+  if (!c) return;
+  if (op.to === 'hand') { moveCard(c, 'hand'); log(`${pn(s)} pone ${cn(c)} en su mano.`); }
+  else if (op.to === 'bf') { moveCard(c, 'bf', { ctl: s }); if (op.tapped) c.tapped = true; log(`${pn(s)} pone ${cn(c)} en el campo de batalla${op.tapped ? ' girada' : ''}.`); }
+  else { const o = c.owner; moveCard(c, 'lib'); const L = G.p[o].lib; const i = L.indexOf(c.id); if (i >= 0) { L.splice(i, 1); if (op.to === 'top') L.unshift(c.id); else L.push(c.id); } log(`${cn(c)} va ${op.to === 'top' ? 'encima' : 'al fondo'} de la biblioteca de ${pn(o)}.`); }
+  if (op.sash) { const src = l50Src(ctx); if (src && src.zone === 'bf' && isPermDef(D(c))) { addCounters(src, 1, 'p1', true); log(`${cn(src)} recibe un contador +1/+1.`); } }
+}
+l50Ch('l51GyPick', o => o.desc, l51GyPickGen);
+const l51Hist = c => /\b(legendary|artifact|saga)\b/i.test(D(c).type_line || '');
+// Vile Requiem: up to X target nonblack creatures
+function* l51RequiemGen(s, op, ctx) {
+  const src = l50Src(ctx); const X = (G.l51RmCtr && G.l51RmCtr.id === (src && src.id) ? G.l51RmCtr.n : 0) || (src ? src.cnt.verse || 0 : 0); if (!X) { log('No hay contadores de verso.'); return; }
+  const list = permsAll().filter(c => isCreature(c) && !l50Cols(c).includes('B') && !l27Hexp(c, s)); if (!list.length) return;
+  const pick = yield { t: 'pickN', o: s, list, n: Math.min(X, list.length), title: `Elige hasta ${X} criaturas que no sean negras para destruir`, ai: l => l.filter(c => c.ctl !== s).sort((a, b) => value(b) - value(a)).slice(0, X) };
+  for (const c of pick || []) destroy(c); log(`Se destruyen ${(pick || []).length} criaturas.`); sba();
+}
+l50Ch('l51Requiem', 'Destruir hasta X criaturas objetivo que no sean negras (X = contadores de verso)', l51RequiemGen);
+{ const _sa51b = sacrifice; sacrifice = function (c) { try { if (c && c.zone === 'bf' && G && c.cnt) G.l51RmCtr = { id: c.id, n: c.cnt.verse || 0 }; } catch (e) { } return _sa51b.apply(this, arguments); }; }
+// Brass Squire: attach an equipment you control to a creature you control
+function* l51SquireGen(s, op, ctx) {
+  const eq = permsOf(s).filter(c => isType(c, 'equipment')); const cr = permsOf(s).filter(isCreature); if (!eq.length || !cr.length) return;
+  const e = yield { t: 'pick', o: s, list: eq, title: 'Elige el equipo', ai: l => bestBy(l, c => (c.att == null ? 5 : 0) + value(c)) }; if (!e) return;
+  const c = yield { t: 'pick', o: s, list: cr, title: `Elige la criatura a la que anexas ${D(e).name}`, ai: l => bestBy(l, c => P(c) + (hasKw(c, 'flying') ? 2 : 0) + (c.id === e.att ? -9 : 0)) }; if (!c) return;
+  e.att = c.id; recomputeMods(); log(`${cn(e)} se anexa a ${cn(c)}.`);
+}
+l50Ch('l51Squire', 'Anexar un equipo objetivo que controlas a una criatura objetivo que controlas', l51SquireGen);
+// The Third Doctor: clue, food or treasure
+l50Ch('l51CFT', 'Crear a tu elección una ficha de Pista, de Comida o de Tesoro', function* (s, op, ctx) {
+  const i = yield { t: 'ask', o: s, title: 'Elige la ficha que creas', labels: ['Pista', 'Comida', 'Tesoro'], ai: () => (permsOf(s).filter(isLand).length < 6 ? 2 : 0) };
+  runOpsAI(parseEffects(['create a clue token', 'create a food token', 'create a treasure token'][i == null || i < 0 ? 2 : i]), { seat: s, src: l50Src(ctx) });
+});
+// Sword of the Paruns: tap or untap the equipped creature
+l50Ch('l51TapUntapEq', 'Puedes girar o enderezar la criatura equipada', function* (s, op, ctx) {
+  const src = l50Src(ctx); const t = src && src.att != null ? G.cards[src.att] : null; if (!t || t.zone !== 'bf') return;
+  const i = yield { t: 'ask', o: s, title: `${D(t).name}: ¿qué haces?`, labels: [t.tapped ? 'Enderezarla' : 'Girarla', 'Nada'], ai: () => (t.tapped ? 0 : 1) };
+  if (i === 0) { t.tapped = !t.tapped; log(`${cn(t)} se ${t.tapped ? 'gira' : 'endereza'}.`); }
+});
+l50Simple('l51Bobble', 'Crear X fichas de Soldado 1/1 (X = tus Bobbleheads)', (op, ctx) => { const n = permsOf(ctx.seat).filter(c => l42Typ(c, 'bobblehead')).length; if (n) runOpsAI(parseEffects(`create ${n} 1/1 white soldier creature tokens`), { seat: ctx.seat, src: l50Src(ctx) }); });
+Object.assign(L31_TWO, {
+  '~ deals damage equal to the number of creature tokens you control to target opponent': [{ k: 'l51Any', n: 'tokens', plOnly: true, oppOnly: true }],
+  'return target non-assassin historic card from your graveyard to your hand': [{ k: 'l51GyPick', desc: 'Devolver a tu mano una carta histórica (no Asesino) de tu cementerio', title: 'Elige la carta histórica que devuelves a tu mano', to: 'hand', f: c => l51Hist(c) && !l42Typ(c, 'assassin') }],
+  'you may put a land card from a graveyard onto the battlefield tapped under your control': [{ k: 'l51GyPick', desc: 'Poner una tierra de un cementerio en el campo girada', title: 'Elige la tierra que pones en el campo', to: 'bf', tapped: true, from: 'any', may: true, f: c => isType(c, 'land') }],
+  'you may put a land card from your hand or graveyard onto the battlefield tapped': [{ k: 'l51GyPick', desc: 'Poner una tierra de tu mano o cementerio en el campo girada', title: 'Elige la tierra que pones en el campo', to: 'bf', tapped: true, hand: true, may: true, f: c => isType(c, 'land') }],
+  'put target zombie card from your graveyard on top of your library': [{ k: 'l51GyPick', desc: 'Poner una carta de Zombi de tu cementerio encima de tu biblioteca', title: 'Elige el Zombi que pones encima de tu biblioteca', to: 'top', f: c => l42Typ(c, 'zombie') }],
+  'put target creature card from your graveyard on top of your library': [{ k: 'l51GyPick', desc: 'Poner una carta de criatura de tu cementerio encima de tu biblioteca', title: 'Elige la criatura que pones encima de tu biblioteca', to: 'top', f: isCreatureCard }],
+  'put target card from your graveyard on the bottom of your library': [{ k: 'l51GyPick', desc: 'Poner una carta de tu cementerio en el fondo de tu biblioteca', title: 'Elige la carta que pones en el fondo de tu biblioteca', to: 'bottom', f: () => true }],
+  'exile target card from a graveyard. if it was a permanent card, put a +1/+1 counter on ~': [{ k: 'l51GyPick', desc: 'Exiliar una carta de un cementerio; si era de permanente, un contador +1/+1 en esta', title: 'Elige la carta que exilias', to: 'exile', from: 'any', sash: true, f: () => true, ai: c => (c.owner !== c.ctl ? 0 : 0) + value(c) }],
+  "destroy up to x target nonblack creatures, where x is the number of verse counters on ~. they can't be regenerated": [{ k: 'l51Requiem' }],
+  'attach target equipment you control to target creature you control': [{ k: 'l51Squire' }],
+  'create your choice of a clue token, a food token, or a treasure token': [{ k: 'l51CFT' }],
+  'you may tap or untap equipped creature': [{ k: 'l51TapUntapEq' }],
+  'create x 1/1 white soldier creature tokens, where x is the number of bobbleheads you control': [{ k: 'l51Bobble' }]
+});
+// l51GyPick «exile»: move to exile
+{ const _g = CHGEN.l51GyPick; CHGEN.l51GyPick = function* (s, op, ctx) { if (op.to !== 'exile') return yield* _g(s, op, ctx); const list = aliveSeats().flatMap(o => G.p[o].gy.map(id => G.cards[id])); if (!list.length) return; const c = yield { t: 'pick', o: s, list, title: op.title, ai: l => bestBy(l, c => (c.owner !== s ? 3 : -3) + value(c)) }; if (!c) return; moveCard(c, 'exile'); log(`${pn(s)} exilia ${cn(c)}.`); const src = l50Src(ctx); if (op.sash && src && src.zone === 'bf' && isPermDef(D(c))) { addCounters(src, 1, 'p1', true); log(`${cn(src)} recibe un contador +1/+1.`); } }; }
+L50_BOT['Unholy Grotto'] = [[/./, () => false]]; L50_BOT['Hua Tuo, Honored Physician'] = [[/./, () => false]]; L50_BOT['Mistveil Plains'] = [[/./, () => false]]; L50_BOT['Sword of the Paruns'] = [[/./, () => false]];
+L50_BOT['Lion Sash'] = [[/./, (s) => aliveSeats().some(o => o !== s && G.p[o].gy.some(id => isPermDef(D(G.cards[id]))))]];
+
+/* ---------- third part: cost changes, more anthems and simple triggers ---------- */
+// cost reductions and taxes from permanents (Warden of Evos Isle, Sage of the Beyond, Shadow in the Warp, Spellbinding Soprano, Aura of Silence)
+{ const _fc51 = fullCost; fullCost = function (c, s) {
+  const cost = _fc51.apply(this, arguments);
+  try {
+    if (!G || !cost || !c || isLand(c)) return cost; const d = D(c); const tl = d.type_line || ''; let less = 0, more = 0;
+    for (const x of permsOf(s)) { const L = AB(x).l51Less; if (!L || (AB(x).l51LessLvl && (x.level || 1) < AB(x).l51LessLvl)) continue;
+      if (L === 'flyCre' && /\bcreature\b/i.test(tl) && /\bflying\b/i.test(d.oracle_text || '')) less += 1;
+      if (L === 'notHand' && c.zone !== 'hand') less += 2;
+      if (L === 'firstCre' && /\bcreature\b/i.test(tl) && x.l51CreT !== G.turnsTaken) less += 2;
+      if (L === 'soprano' && x.l51SopT === G.turnsTaken && /\b(instant|sorcery)\b/i.test(tl)) less += 1; }
+    for (const o of oppsOf(s)) for (const x of permsOf(o)) if (AB(x).l51TaxAE && /\b(artifact|enchantment)\b/i.test(tl)) more += 2;
+    if (less) cost.generic = Math.max(0, cost.generic - less); if (more) cost.generic += more;
+  } catch (e) { console.error('l51 cost', e); }
+  return cost;
+}; }
+Object.assign(L51_LORD, {
+  'Favorable Winds': { f: c => hasKw(c, 'flying'), p: 1, t: 1 },
+  'Day of Destiny': { f: c => /\blegendary\b/i.test(D(c).type_line || ''), p: 2, t: 2 }
+});
+{ const _mx51 = l31Max; l31Max = function (s) { try { if (G && permsAll().some(x => AB(x).l51NoMaxAll)) return 99; } catch (e) { } return _mx51.apply(this, arguments); }; }
+{ const _mc51c = moveCard; moveCard = function (c, to) { const from = c && c.zone; const r = _mc51c.apply(this, arguments); try { if (G && c && from !== 'bf' && c.zone === 'bf') { if (AB(c).l51EnterTapped) c.tapped = true; if (isLand(c) && l42Typ(c, 'gate') && permsOf(c.ctl).some(x => AB(x).l51GondGate)) c.tapped = false; } } catch (e) { } return r; }; }
+l50Ch('l51MayDraw', 'Puede robar una carta', function* (s, op) { const pl = op.pl; if (pl == null || !alive(pl)) return; const i = yield { t: 'ask', o: pl, title: '¿Robas una carta?', labels: ['Robar', 'No'], ai: () => (G.p[pl].lib.length > 8 ? 0 : 1) }; if (i === 0) drawCards(pl, 1); }, (s, op) => [op.pl]);
+const l51CastS = info => (info.s != null ? info.s : info.ctl);
+function l51Line2(a, l) {
+  const t = l29T(l);
+  if (/^creatures you control with flying get \+1\/\+1\.?$/.test(t)) return l31Flag(a, 'l51Lord', L51_LORD['Favorable Winds']);
+  if (/^legendary creatures you control get \+2\/\+2\.?$/.test(t)) return l31Flag(a, 'l51Lord', L51_LORD['Day of Destiny']);
+  if (/^creature spells with flying you cast cost \{1\} less to cast\.?$/.test(t)) return l31Flag(a, 'l51Less', 'flyCre');
+  if (/^spells you cast from anywhere other than your hand cost \{2\} less to cast\.?$/.test(t)) { if (a._lvl) a.l51LessLvl = a._lvl; return l31Flag(a, 'l51Less', 'notHand'); }
+  if (/^the first creature spell you cast each turn costs \{2\} less to cast\.?$/.test(t)) { l31Flag(a, 'l51Less', 'firstCre'); return x26Trig(a, { ev: 'cast', run: (x, info) => { if (info.c && l51CastS(info) === x.ctl && isCreatureCard(info.c)) x.l51CreT = G.turnsTaken; } }); }
+  if (/^whenever ~ attacks, instant and sorcery spells you cast this turn cost \{1\} less to cast\.?$/.test(t)) { l31Flag(a, 'l51Less', 'soprano'); return x26Trig(a, { ev: 'attack', run: (x, info) => { if (info.c && info.c.id === x.id) x.l51SopT = G.turnsTaken; } }); }
+  if (/^artifact and enchantment spells your opponents cast cost \{2\} more to cast\.?$/.test(t)) return l31Flag(a, 'l51TaxAE', true);
+  if (/^players have no maximum hand size\.?$/.test(t)) return l31Flag(a, 'l51NoMaxAll', true);
+  if (/^gates you control enter untapped\.?$/.test(t)) return l31Flag(a, 'l51GondGate', true);
+  if (/^~ enters tapped and doesn't untap during your untap step\.?$/.test(t)) { a.noUntapSelf = true; return l31Flag(a, 'l51EnterTapped', true); }
+  if (/^whenever an opponent casts a spell, that player mills two cards\.?$/.test(t)) return x26Trig(a, { ev: 'cast', run: (x, info) => { const o = l51CastS(info); if (o != null && o !== x.ctl && alive(o)) { millCards(o, 2); log(`${pn(o)} muele dos cartas (${cn(x)}).`); } } });
+  if (/^whenever a creature dies, that creature's controller may draw a card\.?$/.test(t)) return x26Trig(a, { ev: 'dies', who: 'any', run: (x, info) => { const c = info.c; if (!c || x.zone !== 'bf') return; const pl = c.ctl != null ? c.ctl : c.owner; if (alive(pl)) trigger(x, [{ k: 'l51MayDraw', pl }]); } });
+  if (/^whenever a creature an opponent controls dies, you may pay \{1\}\. if you do, create a 1\/1 white spirit creature token with flying\.?$/.test(t)) { const ops = parseEffects('you may pay {1}. if you do, create a 1/1 white spirit creature token with flying'); if (!ops.length) return false; return x26Trig(a, { ev: 'dies', who: 'any', run: (x, info) => { const c = info.c; if (!c || x.zone !== 'bf' || c.token && c.zone !== 'gy' && false) return; const pl = c.ctl != null ? c.ctl : c.owner; if (pl !== x.ctl) trigger(x, ops); } }); }
+  if (/^whenever a creature you control attacks, it gets \+2\/\+2 until end of turn\.?$/.test(t)) return x26Trig(a, { ev: 'attack', run: (x, info) => { const c = info.c; if (c && info.ctl === x.ctl && c.zone === 'bf') { c.tp = (c.tp || 0) + 2; c.tt = (c.tt || 0) + 2; log(`${cn(c)} obtiene +2/+2 hasta el final del turno (${cn(x)}).`); } } });
+  if (/^whenever equipped creature attacks, it deals damage equal to its power to the player or planeswalker it's attacking\.?$/.test(t)) return x26Trig(a, { ev: 'attack', run: (x, info) => { const c = info.c; if (!c || x.att !== c.id || c.zone !== 'bf') return; const n = Math.max(0, P(c)); if (!n) return; const d = info.def; if (typeof d === 'number') { if (alive(d)) { damagePlayer(d, n, c); log(`${cn(c)} hace ${n} de daño a ${pn(d)} (${cn(x)}).`, 'bad'); } } else if (typeof d === 'string' && d.startsWith('pw')) { const p = G.cards[d.slice(2)]; if (p && p.zone === 'bf') { dealDamage(p, n, c); log(`${cn(c)} hace ${n} de daño a ${cn(p)} (${cn(x)}).`); sba(); } } } });
+  if (/^whenever you cast a creature spell with mana value 3 or less, investigate\.?$/.test(t)) return x26Trig(a, { ev: 'cast', run: (x, info) => { if (info.c && l51CastS(info) === x.ctl && isCreatureCard(info.c) && (D(info.c).cmc || 0) <= 3) trigger(x, [{ k: 'avClue', n: 1 }]); } });
+  if (/^whenever you cast a historic spell, investigate\. this ability triggers only once each turn\.?$/.test(t)) return x26Trig(a, { ev: 'cast', run: (x, info) => { if (info.c && l51CastS(info) === x.ctl && l51Hist(info.c) && x26TurnOnce(x, 'l51sj')) trigger(x, [{ k: 'avClue', n: 1 }]); } });
+  return false;
+}
+{ const _el51b = eoeLine; eoeLine = function (a, l, PE) { try { if (l51Line2(a, l)) return true; } catch (e) { console.error('l51Line2', l, e); } return _el51b.apply(this, arguments); }; }
+Object.assign(L31_TWO, {
+  'if you have no cards in hand, ~ deals 2 damage to any target': [{ k: 'l51Any', n: 2, noHand: true }]
+});
+{ const _g = CHGEN.l51Any; CHGEN.l51Any = function* (s, op, ctx) { if (op.noHand && G.p[s].hand.length) return; yield* _g(s, op, ctx); }; }
+L31_TWO['double the number of each kind of counter on target creature'] = [{ k: 'l14DblCtr' }];
 </script>
 
 <script src="/config.js"></script>
