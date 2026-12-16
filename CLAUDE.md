@@ -2,6 +2,8 @@
 
 Proyecto colaborativo para jugar a Magic: The Gathering (formato Commander) por Internet. El juego corre en un servidor propio (Raspberry Pi 5 con Docker) y los jugadores entran desde el navegador. Responde siempre en **español**. Miguel no es programador y dicta por voz, así que puede haber erratas o nombres de cartas escritos «de oído» (interprétalos). Explícale los cambios en lenguaje sencillo y dile qué debe revisar.
 
+**Ahora trabajan varias personas (cada una con su Claude).** Antes de empezar, lee [`docs/TRASPASO.md`](docs/TRASPASO.md): objetivo, punto en el que está el proyecto, pendientes, forma de trabajar por tandas, trampas conocidas y cómo no pisarse en `main`. Habla con quien te escriba con el mismo cuidado que con Miguel.
+
 ## Cómo está hecho
 
 | Parte | Archivo | Notas |
