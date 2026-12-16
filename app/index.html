@@ -27831,6 +27831,542 @@ function l47OvWorth(s, c, end) {
   if (k === 'discard') return opps.reduce((q, o) => q + G.p[o].hand.length, 0) >= 2 * G.p[s].hand.length + 2;
   return false;
 }
+/* =====================================================================
+   Tanda 48: the cards of the precon «Planeswalker Party» (Commander Masters, commander Commodore Guff) that did not work yet.
+   Loyalty counters (Commodore Guff, Gatewatch Beacon, Oath of Gideon, Forge of Heroes), loyalty abilities twice a turn
+   (Oath of Teferi, The Chain Veil), attack taxes and limits (Onakke Oathkeeper, Norn's Annex, Silent Arbiter, Promise of
+   Loyalty, Teyo), planeswalkers that become creatures (Sarkhan, Gideon Jura, Vronos), Ajani's emblem and the rest of the
+   abilities of the planeswalkers of the deck. Still to do (they need copies of abilities or phasing, see docs/TRASPASO.md):
+   Jaya's Phoenix (copy part), Leori, Repeated Reverberation and Vronos +1.
+   ===================================================================== */
+const l48Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 48', e); return undefined; } };
+const l48PWs = s => permsOf(s).filter(isPW);
+const l48Lands = s => permsOf(s).filter(isLand).length;
+const l48IsPWCard = c => /\bplaneswalker\b/i.test(D(c).type_line || '');
+const l48Legend = c => /\blegendary\b/i.test(D(c).type_line || '') && !c.x26NoLegend;
+const l48T = () => G.turnsTaken;
+// until end of turn: P/T, creature types and keywords (the engine removes them when the turn ends)
+function l48Animate(c, p, t, types, kws) {
+  c.tbase = [p, t]; c.tbaseT = l48T();
+  for (const ty of ['Creature', ...types]) if (!isType(c, ty)) { c.addTypes = [...(c.addTypes || []), ty]; (c.l31Ty ||= []).push([ty, l48T()]); }
+  if (kws && kws.length) { c.tkw = c.tkw || []; c.tkw.push(...kws); }
+  recomputeMods();
+}
+// the nearest opponent of s to the left (next in turn order) or to the right
+function l48Nearest(s, dir) { const st = dir === 'left' ? 1 : -1; for (let k = 1; k < 4; k++) { const q = ((s + st * k) % 4 + 4) % 4; if (q !== s && alive(q) && oppsOf(s).includes(q)) return q; } return null; }
+
+/* ---------- lines ---------- */
+function l48Line(a, l) {
+  const t = l29T(l);
+  // Cartographer's Hawk
+  if (/^when ~ deals combat damage to a player who controls more lands than you, return it to its owner's hand\. if you do, you may search your library for a plains card, put it onto the battlefield tapped, then shuffle$/.test(t)) { a.combatDmg.push({ k: 'l48Hawk' }); return true; }
+  // Gatewatch Beacon
+  if (/^~ enters with three loyalty counters on it$/.test(t)) return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { if (info.c !== x) return; x.cnt.loy = (x.cnt.loy || 0) + 3; log(`${cn(x)} entra con tres contadores de lealtad.`); } });
+  if (/^whenever a planeswalker you control enters, if ~ has loyalty counters on it, you may move a loyalty counter from ~ onto that planeswalker$/.test(t))
+    return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { const c = info.c; if (!c || c === x || !isPW(c) || !((x.cnt.loy || 0) > 0)) return; seatOps(x.ctl, [{ k: 'l48BeaconMove', id: c.id }], { src: x }, D(x).name); } });
+  // Guff Rewrites History, Promise of Loyalty, Deploy the Gatewatch, Semester's End
+  if (/^for each player, choose target nonenchantment, nonland permanent that player controls\. those permanents' owners shuffle them into their libraries\. each player who controlled one of those permanents exiles cards from the top of their library until they exile a nonland card, then puts the rest on the bottom of their library in a random order\. each player may cast the nonland card they exiled without paying its mana cost$/.test(t)) { a.l48Spell = 'l48Guff'; return true; }
+  if (/^each player puts a vow counter on a creature they control and sacrifices the rest\. each of those creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it$/.test(t)) { a.l48Spell = 'l48Promise'; return true; }
+  if (/^look at the top seven cards of your library\. put up to two planeswalker cards from among them onto the battlefield\. put the rest on the bottom of your library in a random order$/.test(t)) { a.l48Spell = 'l48Deploy'; return true; }
+  if (/^exile any number of target creatures and\/or planeswalkers you control\. at the beginning of the next end step, return each of them to the battlefield under its owner's control\. each of them enters with an additional \+1\/\+1 counter on it if it's a creature and an additional loyalty counter on it if it's a planeswalker$/.test(t)) { a.l48Spell = 'l48Semester'; return true; }
+  // attack taxes and limits
+  if (/^creatures can't attack planeswalkers you control unless their controller pays \{1\} for each creature they control that's attacking a planeswalker you control$/.test(t)) return l31Flag(a, 'l48Onakke', true);
+  if (/^creatures can't attack you or planeswalkers you control unless their controller pays \{w\/p\} for each of those creatures$/.test(t)) return l31Flag(a, 'l48Annex', true);
+  if (/^no more than one creature can attack each combat$/.test(t)) return l31Flag(a, 'l48ArbAtk', true);
+  if (/^no more than one creature can block each combat$/.test(t)) return l31Flag(a, 'l48ArbBlk', true);
+  // Jaya's Phoenix: the return from the graveyard (copying the loyalty ability is still to do)
+  if (/^whenever you cast a planeswalker spell, you may return ~ from your graveyard to the battlefield$/.test(t)) return l31Flag(a, 'l48PhoenixGy', true);
+  // Jace, Mirror Mage
+  if (/^when ~ enters, if (?:jace|~) was kicked, create a token that's a copy of ~, except it's not legendary and its starting loyalty is 1$/.test(t))
+    return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { if (info.c !== x || !x.kicked || x.token) return; const made = []; const n = typeof fxTokMult === 'function' ? fxTokMult(x.ctl) : 1; for (let i = 0; i < n && !tokenCap(x.ctl); i++) { const tk = newCard(x.n, x.ctl); tk.token = true; tk.zone = null; tk.x26NoLegend = true; moveCard(tk, 'bf', { ctl: x.ctl }); if (tk.zone === 'bf') { tk.cnt.loy = 1; made.push(tk); } } if (made.length) log(`${pn(x.ctl)} crea una copia no legendaria de ${cn(x)} con 1 de lealtad.`); recomputeMods(); sba(); } });
+  // Sarkhan the Masterless
+  if (/^whenever a creature attacks you or a planeswalker you control, each dragon you control deals 1 damage to that creature$/.test(t))
+    return x26Trig(a, { ev: 'attack', who: 'any', run: (x, info) => { const c = info.c; if (!c || info.def !== x.ctl || c.ctl === x.ctl || c.zone !== 'bf') return; const dr = permsOf(x.ctl).filter(y => isCreature(y) && l42Typ(y, 'dragon')); if (!dr.length) return; for (const d of dr) if (c.zone === 'bf') dealDamage(c, 1, d); log(`${dr.length === 1 ? cn(dr[0]) + ' hace' : 'Cada Dragón de ' + pn(x.ctl) + ' hace'} 1 de daño a ${cn(c)} (${cn(x)}).`, 'bad'); sba(); } });
+  // Oath of Gideon
+  if (/^each planeswalker you control enters with an additional loyalty counter on it$/.test(t))
+    return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { const c = info.c; if (!c || c === x || !isPW(c) || c.zone !== 'bf') return; c.cnt.loy = (c.cnt.loy || 0) + 1; log(`${cn(c)} entra con un contador de lealtad adicional (${cn(x)}).`); } });
+  // Kazuul, Tyrant of the Cliffs
+  if (/^whenever a creature an opponent controls attacks, if you're the defending player, create a 3\/3 red ogre creature token unless that creature's controller pays \{3\}$/.test(t))
+    return x26Trig(a, { ev: 'attack', who: 'any', run: (x, info) => { const c = info.c; if (!c || info.def !== x.ctl || c.ctl === x.ctl || !oppsOf(x.ctl).includes(c.ctl)) return; seatOps(c.ctl, [{ k: 'l48Kazuul', by: x.ctl, atk: c.id }], { src: x }, D(x).name); } });
+  // Narset, Enlightened Master
+  if (/^whenever ~ attacks, exile the top four cards of your library\. until end of turn, you may cast noncreature spells from among those cards without paying their mana costs$/.test(t))
+    return x26Trig(a, { ev: 'attack', who: 'you', run: (x, info) => { if (info.c !== x) return; l48NarsetRun(x); } });
+  // Oath of Teferi, The Chain Veil
+  if (/^you may activate the loyalty abilities of planeswalkers you control twice each turn rather than only once$/.test(t)) return l31Flag(a, 'l48Twice', true);
+  if (/^at the beginning of your end step, if you didn't activate a loyalty ability of a planeswalker this turn, you lose 2 life$/.test(t)) return l31Flag(a, 'l48VeilEnd', true);
+  return false;
+}
+// spells: the whole text is one line, and abOf builds a.spell after the lines, so the op is put back at the end
+{ const _ab48 = abOf; abOf = function (d) { const a = _ab48.apply(this, arguments); try { if (a && a.l48Spell && !(a.spell || []).some(o => o.k === a.l48Spell)) a.spell = [{ k: a.l48Spell }]; } catch (e) { console.error(e); } return a; }; }
+{ const _el48 = eoeLine; eoeLine = function (a, l, PE) { try { if (l48Line(a, l)) return true; } catch (e) { console.error('l48Line', l, e); } return _el48.apply(this, arguments); }; }
+
+/* ---------- effects of loyalty abilities and triggers ---------- */
+Object.assign(L31_TWO, {
+  'put a loyalty counter on another target planeswalker you control': [{ k: 'l48LoyOther' }],
+  '~ deals x damage to each opponent, where x is the number of planeswalkers you control': [{ k: 'l48DmgOppPW' }],
+  'add {r} for each planeswalker you control': [{ k: 'l48ManaPW' }],
+  'remove a loyalty counter from each of any number of permanents you control. exile that many cards from the top of your library. you may play them this turn': [{ k: 'l48ChandraZero' }],
+  'choose left or right. until your next turn, each player may attack only the nearest opponent in the last chosen direction and planeswalkers controlled by that opponent': [{ k: 'l48Teyo' }],
+  'until end of turn, each planeswalker you control becomes a 4/4 red dragon creature and gains flying': [{ k: 'l48SarkAnim' }],
+  'during target opponent\'s next turn, creatures that player controls attack ~ if able': [{ k: 'l48Lure' }],
+  'until end of turn, ~ becomes a 6/6 human soldier creature that\'s still a planeswalker. prevent all damage that would be dealt to him this turn': [{ k: 'l48GideonAnim' }],
+  'until your next turn, whenever a creature an opponent controls attacks, it gets -1/-0 until end of turn': [{ k: 'l48Shrink' }],
+  'reveal the top three cards of your library. an opponent separates those cards into two piles. put one pile into your hand and the other on the bottom of your library in any order': [{ k: 'l48Piles' }],
+  'for each player, search that player\'s library for a nonland card and exile it, then that player shuffles. you may cast those cards without paying their mana costs': [{ k: 'l48JaceUlt' }],
+  'search your library for an artifact or creature card, put it onto the battlefield, then shuffle. it gains haste. return it to your hand at the beginning of the next end step': [{ k: 'l48NahiriUlt' }],
+  'scry x, where x is the number of planeswalkers you control': [{ k: 'l48ScryPW' }],
+  'search your library for up to x plains cards, where x is the number of players who control more lands than you. reveal those cards, put them into your hand, then shuffle': [{ k: 'l48Oreskos' }],
+  'exile all nonland permanents that aren\'t legendary': [{ k: 'l48Urza' }],
+  'choose target commander that entered this turn. put a +1/+1 counter on it if it\'s a creature and a loyalty counter on it if it\'s a planeswalker': [{ k: 'l48Forge' }],
+  'for each planeswalker you control, you may activate one of its loyalty abilities once this turn as though none of its loyalty abilities have been activated this turn': [{ k: 'l48Veil' }]
+});
+{ const _s48 = l31Sent2; l31Sent2 = function (t, first) {
+  if (/^you get an emblem with "if a source would deal damage to you or a planeswalker you control, prevent all but 1 of that damage\.?"$/.test(t)) return [{ k: 'l48AjaniEmb' }];
+  if (/^target artifact you control becomes a 9\/9 construct artifact creature and gains vigilance, indestructible, and "(?:~|this creature) can't be blocked\.?"$/.test(t)) return [{ k: 'l48Vronos' }];
+  return _s48.apply(this, arguments);
+}; }
+
+EOE_TGT.l48LoyOther = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && isPW(c) && (!ctx.src || c.id !== ctx.src.id)); }, target: (op, ctx) => bestBy(l48PWs(ctx.seat).filter(c => !ctx.src || c.id !== ctx.src.id), c => value(c) - (c.cnt.loy || 0) * 0.1) };
+l31Op('l48LoyOther', 'Pon un contador de lealtad en otro planeswalker objetivo que controles', function (op, ctx, t) { if (!t || t.zone !== 'bf' || !isPW(t)) return; t.cnt.loy = (t.cnt.loy || 0) + 1; log(`${cn(t)} recibe un contador de lealtad (${t.cnt.loy}).`); });
+l31Op('l48DmgOppPW', 'Hace X de daño a cada oponente (X = planeswalkers que controlas)', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const n = l48PWs(s).length; if (!n) return; for (const o of oppsOf(s).filter(alive)) damagePlayer(o, n, src); log(`${src ? cn(src) : pn(s)} hace ${n} de daño a cada oponente.`, 'bad'); sba(); });
+l31Op('l48ManaPW', 'Añade {R} por cada planeswalker que controlas', function (op, ctx) { const s = ctx.seat; const n = l48PWs(s).length; if (n) l41AddMana(s, 'R', n, 'un {R} por planeswalker'); });
+async function l48ChandraRun(ctx, pr) {
+  const s = ctx.seat; const pool = () => permsOf(s).filter(c => (c.cnt.loy || 0) > 0);
+  const got = [];
+  if (!pr) { for (const c of pool()) { const left = (c.cnt.loy || 0) - 1; if (isPW(c) && left <= 0) continue; if (isPW(c) && left < 2 && !(ctx.src && c.id === ctx.src.id)) continue; got.push(c); } }
+  else for (;;) { const l = pool().filter(c => !got.includes(c)); if (!l.length) break; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige otro permanente del que quitar un contador de lealtad (o Cancelar para terminar; llevas ${got.length})`)); if (!c) break; got.push(c); }
+  for (const c of got) c.cnt.loy = Math.max(0, (c.cnt.loy || 0) - 1);
+  if (got.length) log(`${pn(s)} quita un contador de lealtad de ${got.map(cn).join(', ')}.`);
+  sba();
+  if (got.length) applyOp({ k: 'impulse', n: got.length, whose: 'you', next: false, free: false, one: false, anyMana: false, forever: false }, ctx);
+}
+l31Op('l48ChandraZero', 'Quita un contador de lealtad de cualquier número de permanentes tuyos; exilia otras tantas cartas y puedes jugarlas este turno', function (op, ctx) { return l48ChandraRun(ctx, null); }, async function (op, pr) { return l48ChandraRun(pr.ctx, pr); });
+
+// Teyo: the attacks of every player go only to the nearest opponent in the chosen direction, until Teyo's controller's next turn
+function l48TeyoSet(s, dir) { G.l48Teyo = { dir, by: s, t: l48T() }; log(`${pn(s)} elige la ${dir === 'left' ? 'izquierda' : 'derecha'}: hasta su próximo turno, cada jugador solo puede atacar al oponente más cercano en esa dirección.`); }
+l31Op('l48Teyo', 'Elige izquierda o derecha: hasta tu próximo turno, cada jugador solo puede atacar al oponente más cercano en esa dirección', function (op, ctx) {
+  const s = ctx.seat; const threat = dir => aliveSeats().filter(o => o !== s && l48Nearest(o, dir) === s).reduce((q, o) => q + permsOf(o).filter(isCreature).reduce((z, c) => z + Math.max(0, P(c)), 0), 0);
+  l48TeyoSet(s, threat('left') <= threat('right') ? 'left' : 'right');
+}, async function (op, pr) {
+  const s = pr.ctx.seat; const nm = d => { const q = aliveSeats().filter(o => o !== s).map(o => `${G.p[o].name} → ${G.p[l48Nearest(o, d)] ? G.p[l48Nearest(o, d)].name : '—'}`).join(', '); return q; };
+  const i = __R(ME, G, await askChoice(`${pr.title}: elige una dirección`, [`Izquierda (siguiente en el turno): ${nm('left')}`, `Derecha (anterior en el turno): ${nm('right')}`]));
+  l48TeyoSet(s, i === 1 ? 'right' : 'left');
+});
+{ const _ef48 = ewForbidden; ewForbidden = function (s, to, c) {
+  const r = _ef48.apply(this, arguments); if (r) return r;
+  try {
+    const ty = G.l48Teyo; if (ty && alive(ty.by)) { const ok = l48Nearest(s, ty.dir); if (ok != null && to !== ok) return `Teyo: solo puede atacar a ${G.p[ok].name}`; }
+    if (c && c.cnt && c.cnt.vow > 0 && (c.l48VowBy || []).includes(to)) return 'Promise of Loyalty: tiene un contador de voto';
+  } catch (e) { console.error(e); }
+  return null;
+}; }
+
+// Sarkhan +1, Gideon Jura 0, Vronos −7
+l31Op('l48SarkAnim', 'Hasta el final del turno, tus planeswalkers son Dragones rojos 4/4 con vuelo', function (op, ctx) { const l = l48PWs(ctx.seat); for (const c of l) l48Animate(c, 4, 4, ['Dragon'], ['flying']); if (l.length) log(`${l.map(cn).join(', ')} ${l.length > 1 ? 'son Dragones 4/4' : 'es un Dragón 4/4'} con vuelo hasta el final del turno.`); });
+l31Op('l48GideonAnim', 'Hasta el final del turno, es una criatura 6/6 que sigue siendo planeswalker; se previene todo el daño que se le haga', function (op, ctx) { const c = l28Src(ctx); if (!c || c.zone !== 'bf') return; l48Animate(c, 6, 6, ['Human', 'Soldier'], []); c.l48NoDmgT = l48T(); log(`${cn(c)} es una criatura 6/6 hasta el final del turno y se previene todo el daño que se le haga.`); });
+EOE_TGT.l48Vronos = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && isType(c, 'artifact')); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => isType(c, 'artifact')), c => (isCreature(c) ? -5 : 0) + (c.token ? -1 : 0) - (AB(c).mana ? 1 : 0)) };
+l31Op('l48Vronos', 'Un artefacto tuyo pasa a ser una criatura artefacto Constructo 9/9 con vigilancia, indestructible y que no puede ser bloqueada', function (op, ctx, t) {
+  if (!t || t.zone !== 'bf') return; t.setBase = [9, 9];
+  for (const ty of ['Artifact', 'Creature', 'Construct']) if (!isType(t, ty)) t.addTypes = [...(t.addTypes || []), ty];
+  t.tkwPerm = [...(t.tkwPerm || []), 'vigilance', 'indestructible']; t.l48Unbl = true; recomputeMods();
+  log(`${cn(t)} es ahora una criatura artefacto Constructo 9/9 con vigilancia, indestructible y no puede ser bloqueada.`, 'good');
+});
+{ const _rp48 = resetPerm; resetPerm = function (c) { const r = _rp48.apply(this, arguments); if (c) { c.l48Unbl = false; c.l48NoDmgT = null; } return r; }; }
+{ const _cb48 = canBlock; canBlock = function (b, a) { if (a && a.l48Unbl) return false; return _cb48.apply(this, arguments); }; }
+
+// damage: Ajani's emblem and Gideon Jura (tanda 46 changes the damage before it is dealt)
+l31Op('l48AjaniEmb', 'Obtienes un emblema: se previene todo el daño menos 1 que se te haga a ti o a tus planeswalkers', function (op, ctx) { const s = ctx.seat; G.p[s].l48Ajani = (G.p[s].l48Ajani || 0) + 1; l41EmbAdd(s, { ev: 'none', name: 'Ajani Steadfast: se previene todo el daño menos 1 a ti y a tus planeswalkers', ops: [] }); log(`${pn(s)} obtiene el emblema de Ajani Steadfast.`, 'good'); });
+{ const _dm48 = l46DmgMod; l46DmgMod = function (src, s2, n, card) {
+  let r = _dm48.apply(this, arguments);
+  try {
+    if (card && card.l48NoDmgT === l48T()) return 0;
+    if (r > 1 && s2 != null && G.p[s2] && G.p[s2].l48Ajani && (!card || (isPW(card) && card.ctl === s2))) r = 1;
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+
+// Gideon Jura +2: during that opponent's next turn its creatures attack Gideon if able
+EOE_TGT.l48Lure = { valid: (op, ctx, x) => !!(x && x.pl != null && x.pl !== ctx.seat && alive(x.pl) && oppsOf(ctx.seat).includes(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => permsOf(o).filter(isCreature).reduce((q, c) => q + Math.max(0, P(c)), 0)); return o == null ? null : { pl: o }; } };
+l31Op('l48Lure', 'Durante el próximo turno de un oponente, sus criaturas atacan a este planeswalker si pueden', function (op, ctx, t) { const src = l28Src(ctx); if (!t || t.pl == null || !src) return; (G.l48Lure ||= []).push({ pl: t.pl, gid: src.id, t: l48T() }); log(`Durante el próximo turno de ${pn(t.pl)}, sus criaturas atacarán a ${cn(src)} si pueden.`); });
+function l48LureNow(s) { return (G.l48Lure || []).find(z => z.pl === s && z.on === l48T() && G.cards[z.gid] && G.cards[z.gid].zone === 'bf'); }
+
+// Jace, Architect of Thought
+l31Op('l48Shrink', 'Hasta tu próximo turno, cada criatura de un oponente que ataque obtiene -1/-0', function (op, ctx) { G.p[ctx.seat].l48Shrink = l48T(); log(`Hasta su próximo turno, las criaturas que ataquen a ${pn(ctx.seat)} o a sus oponentes obtienen -1/-0.`); });
+async function l48PilesRun(op, ctx, pr) {
+  const s = ctx.seat; const top = l41Lib(s).slice(0, 3); if (!top.length) return;
+  log(`${pn(s)} muestra ${top.map(cn).join(', ')}.`);
+  const opps = oppsOf(s).filter(alive); if (!opps.length) { for (const c of top) moveCard(c, 'hand'); return; }
+  let o = opps[0];
+  if (pr && opps.length > 1) { const i = __R(ME, G, await askChoice(`${pr.title}: ¿qué oponente separa las cartas en dos montones?`, opps.map(q => G.p[q].name))); o = opps[i] ?? opps[0]; }
+  else if (!pr) o = bestBy(opps, q => -G.p[q].life);
+  seatOps(o, [{ k: 'l48PilesSplit', by: s, ids: top.map(c => c.id) }], { src: l28Src(ctx) }, `${G.p[s].name}: separa en dos montones`);
+}
+l31Op('l48Piles', 'Muestra las tres de arriba; un oponente las separa en dos montones; uno a tu mano y el otro al fondo', function (op, ctx) { return l48PilesRun(op, ctx, null); }, async function (op, pr) { return l48PilesRun(op, pr.ctx, pr); });
+l31Op('l48PilesSplit', 'Separa las cartas en dos montones', function (op, ctx) {
+  const cs = op.ids.map(id => G.cards[id]).filter(c => c && c.zone === 'lib');
+  // the opponent makes the best pile as small as possible: the best card alone
+  const best = bestBy(cs, c => value(c)); const a = best ? [best] : [], b = cs.filter(c => c !== best);
+  seatOps(op.by, [{ k: 'l48PilesPick', a: a.map(c => c.id), b: b.map(c => c.id) }], {}, 'Elige un montón');
+}, async function (op, pr) {
+  const cs = op.ids.map(id => G.cards[id]).filter(c => c && c.zone === 'lib'); const a = [];
+  for (;;) { const l = cs.filter(c => !a.includes(c)); if (!l.length) break; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige una carta para el montón 1 (Cancelar para terminar; el resto va al montón 2)`)); if (!c) break; a.push(c); }
+  seatOps(op.by, [{ k: 'l48PilesPick', a: a.map(c => c.id), b: cs.filter(c => !a.includes(c)).map(c => c.id) }], {}, 'Elige un montón');
+});
+function l48PilesDo(s, hand, bottom) { for (const c of hand) moveCard(c, 'hand'); for (const c of bottom) moveCard(c, 'lib', { pos: 'bottom' }); log(`${pn(s)} se queda ${hand.length ? hand.map(cn).join(', ') : 'el montón vacío'}; ${bottom.length ? bottom.length + ' carta' + (bottom.length > 1 ? 's' : '') + ' al fondo' : 'nada al fondo'}.`); }
+l31Op('l48PilesPick', 'Elige un montón para tu mano', function (op, ctx) {
+  const A = op.a.map(id => G.cards[id]).filter(c => c && c.zone === 'lib'), B = op.b.map(id => G.cards[id]).filter(c => c && c.zone === 'lib');
+  const v = l => l.reduce((q, c) => q + value(c) + 1, 0); if (v(A) >= v(B)) l48PilesDo(ctx.seat, A, B); else l48PilesDo(ctx.seat, B, A);
+}, async function (op, pr) {
+  const A = op.a.map(id => G.cards[id]).filter(c => c && c.zone === 'lib'), B = op.b.map(id => G.cards[id]).filter(c => c && c.zone === 'lib');
+  const nm = l => l.length ? l.map(c => D(c).name).join(', ') : '(vacío)';
+  const i = __R(ME, G, await askChoice(`${pr.title}: ¿qué montón pones en tu mano? (el otro va al fondo de tu biblioteca)`, [`Montón 1: ${nm(A)}`, `Montón 2: ${nm(B)}`]));
+  if (i === 1) l48PilesDo(pr.ctx.seat, B, A); else l48PilesDo(pr.ctx.seat, A, B);
+});
+async function l48JaceUltRun(ctx, pr) {
+  const s = ctx.seat; const got = [];
+  for (const o of aliveSeats()) {
+    const l = l41Lib(o).filter(c => !isLand(c)); let c = null;
+    if (l.length) c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige una carta no tierra de la biblioteca de ${G.p[o].name}`)) : bestBy(l, x => value(x) + (D(x).cmc || 0) * 0.5);
+    if (c) { moveCard(c, 'exile'); got.push(c); }
+    shuffle(G.p[o].lib);
+  }
+  if (got.length) log(`${pn(s)} exilia ${got.map(cn).join(', ')}; puede lanzarlas sin pagar su coste.`);
+  for (const c of got) {
+    if (!pr) { (G.pcast || (G.pcast = [])).push({ s, id: c.id }); continue; }
+    if (c.zone !== 'exile') continue;
+    if (__R(ME, G, await askYesNo(`${pr.title}: ¿lanzar ${D(c).name} sin pagar su coste?`, D(c).type_line || ''))) { log(`Lanzas ${cn(c)} sin pagar su coste.`); __R(ME, G, await castSpell(ME, c, { free: true })); }
+  }
+}
+l31Op('l48JaceUlt', 'Exilia una carta no tierra de la biblioteca de cada jugador; puedes lanzarlas gratis', function (op, ctx) { return l48JaceUltRun(ctx, null); }, async function (op, pr) { return l48JaceUltRun(pr.ctx, pr); });
+
+// Nahiri −8
+async function l48NahiriRun(ctx, pr) {
+  const s = ctx.seat; const l = l41Lib(s).filter(c => isType(c, 'artifact') || isCreatureCard(c));
+  const c = !l.length ? null : pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige un artefacto o una criatura`)) : bestBy(l, x => value(x) + (D(x).cmc || 0));
+  shuffle(G.p[s].lib);
+  if (!c) { log(`${pn(s)} no encuentra nada.`); return; }
+  moveCard(c, 'bf', { ctl: s }); if (c.zone !== 'bf') return;
+  c.tkwPerm = [...(c.tkwPerm || []), 'haste']; (G.l48EndBack ||= []).push({ id: c.id, t: l48T(), to: 'hand' });
+  log(`${pn(s)} pone ${cn(c)} en el campo con prisa; volverá a su mano al inicio del próximo paso final.`); recomputeMods(); render();
+}
+l31Op('l48NahiriUlt', 'Busca un artefacto o una criatura y ponlo en el campo con prisa; vuelve a tu mano en el próximo paso final', function (op, ctx) { return l48NahiriRun(ctx, null); }, async function (op, pr) { return l48NahiriRun(pr.ctx, pr); });
+
+// Oath of Jace, Oreskos Explorer, Urza's Ruinous Blast, Forge of Heroes
+l31Op('l48ScryPW', 'Adivina X (X = planeswalkers que controlas)', function (op, ctx) { const n = l48PWs(ctx.seat).length; const src = l28Src(ctx); if (n && src) trigger(src, [{ k: 'scry', n }]); });
+async function l48OreskosRun(ctx, pr) {
+  const s = ctx.seat; const X = aliveSeats().filter(o => o !== s && l48Lands(o) > l48Lands(s)).length; const got = [];
+  for (let i = 0; i < X; i++) { const l = l41Lib(s).filter(c => isType(c, 'plains') && !got.includes(c)); if (!l.length) break; const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige una Llanura (${i + 1} de hasta ${X})`)) : l[0]; if (!c) break; got.push(c); }
+  for (const c of got) moveCard(c, 'hand'); shuffle(G.p[s].lib);
+  log(X ? `${pn(s)} busca ${got.length ? got.map(cn).join(', ') + ' y las pone en su mano' : 'y no coge ninguna Llanura'} (hasta ${X}).` : `Ningún jugador controla más tierras que ${pn(s)}: no busca nada.`);
+}
+l31Op('l48Oreskos', 'Busca hasta X Llanuras (X = jugadores con más tierras que tú) y ponlas en tu mano', function (op, ctx) { return l48OreskosRun(ctx, null); }, async function (op, pr) { return l48OreskosRun(pr.ctx, pr); });
+l31Op('l48Urza', 'Exilia todos los permanentes no tierra que no sean legendarios', function (op, ctx) { const l = permsAll().filter(c => !isLand(c) && !l48Legend(c)); for (const c of l) moveCard(c, 'exile'); log(`Se exilian ${l.length} permanente${l.length === 1 ? '' : 's'} no legendario${l.length === 1 ? '' : 's'}.`, 'bad'); sba(); });
+{ const _mc48 = moveCard; moveCard = function (c, to, opts) { const r = _mc48.apply(this, arguments); try { if (G && c && to === 'bf' && c.zone === 'bf') c.l48EntT = l48T(); } catch (e) { console.error(e); } return r; }; }
+EOE_TGT.l48Forge = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.isCmd && c.l48EntT === l48T()); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => c.isCmd && c.l48EntT === l48T()), c => value(c)) };
+l31Op('l48Forge', 'Un comandante que entró este turno recibe un contador +1/+1 si es criatura y uno de lealtad si es planeswalker', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; if (isCreature(t)) addCounters(t, 1, 'p1', true); if (isPW(t)) t.cnt.loy = (t.cnt.loy || 0) + 1; log(`${cn(t)} recibe ${[isCreature(t) ? 'un contador +1/+1' : '', isPW(t) ? 'un contador de lealtad' : ''].filter(Boolean).join(' y ')}.`); });
+
+// Gatewatch Beacon, Kazuul, Jaya's Phoenix: decisions of a player other than the controller of the trigger
+l31Op('l48BeaconMove', 'Puedes mover un contador de lealtad a ese planeswalker', function (op, ctx) { l48BeaconDo(l28Src(ctx), G.cards[op.id]); }, async function (op, pr) { const b = l28Src(pr.ctx), c = G.cards[op.id]; if (!b || !c || c.zone !== 'bf' || !((b.cnt.loy || 0) > 0)) return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿mover un contador de lealtad a ${D(c).name}?`, `Le quedan ${b.cnt.loy}.`))) l48BeaconDo(b, c); });
+function l48BeaconDo(b, c) { if (!b || !c || c.zone !== 'bf' || b.zone !== 'bf' || !((b.cnt.loy || 0) > 0)) return; b.cnt.loy--; c.cnt.loy = (c.cnt.loy || 0) + 1; log(`${cn(b)} mueve un contador de lealtad a ${cn(c)} (${c.cnt.loy}).`); }
+const L48_OGRE = { name: 'Ogre', p: 3, t: 3, colors: ['R'], type: 'Token Creature — Ogre' };
+function l48KazuulOgre(by) { if (!alive(by) || tokenCap(by)) return; makeToken(by, L48_OGRE); log(`${pn(by)} crea una ficha de Ogro 3/3 (Kazuul).`); }
+l31Op('l48Kazuul', 'Paga {3} o el defensor crea un Ogro 3/3', function (op, ctx) { const s = ctx.seat; const sol = solve(s, { generic: 3, pips: [] }); if (sol) { pay(s, sol); log(`${pn(s)} paga {3} por Kazuul.`); } else l48KazuulOgre(op.by); },
+  async function (op, pr) { const s = pr.ctx.seat; const sol = solve(s, { generic: 3, pips: [] }); if (sol && __R(ME, G, await askYesNo(`${pr.title}: ¿pagas {3}?`, `Si no pagas, ${G.p[op.by].name} crea una ficha de Ogro 3/3.`))) { pay(s, solve(s, { generic: 3, pips: [] }) || sol); log(`${pn(s)} paga {3} por Kazuul.`); } else l48KazuulOgre(op.by); });
+l31Op('l48PhoenixRet', 'Puedes devolver Jaya\'s Phoenix de tu cementerio al campo', function (op, ctx) { l48PhoenixDo(ctx.seat, G.cards[op.id]); }, async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'gy') return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿devolver ${D(c).name} de tu cementerio al campo?`, ''))) l48PhoenixDo(pr.ctx.seat, c); });
+function l48PhoenixDo(s, c) { if (!c || c.zone !== 'gy') return; moveCard(c, 'bf', { ctl: s }); log(`${cn(c)} vuelve del cementerio al campo.`, 'good'); }
+function l48NarsetRun(x) {
+  const s = x.ctl; const ids = []; for (let i = 0; i < 4 && G.p[s].lib.length; i++) { const c = G.cards[G.p[s].lib[0]]; moveCard(c, 'exile'); ids.push(c.id); }
+  if (!ids.length) return; const ok = ids.filter(id => { const c = G.cards[id]; return c && !isLand(c) && !isCreatureCard(c); });
+  log(`${cn(x)} exilia ${ids.map(id => cn(G.cards[id])).join(', ')}${ok.length ? '; hasta el final del turno puede lanzar gratis ' + ok.map(id => cn(G.cards[id])).join(', ') : ''}.`);
+  if (ok.length) (G.p[s].impulse ||= []).push({ ids: ok, free: true, left: 0, src: D(x).name });
+}
+
+// Cartographer's Hawk
+async function l48HawkRun(ctx, pr) {
+  const s = ctx.seat, o = ctx.that, src = l28Src(ctx);
+  if (o == null || !src || src.zone !== 'bf' || !(l48Lands(o) > l48Lands(s))) return;
+  moveCard(src, 'hand'); log(`${cn(src)} vuelve a la mano de ${pn(src.owner)}.`);
+  const l = l41Lib(s).filter(c => isType(c, 'plains')); if (!l.length) { shuffle(G.p[s].lib); return; }
+  const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: puedes buscar una Llanura (Cancelar = no buscar)`)) : l[0];
+  if (c) { moveCard(c, 'bf', { ctl: s, tapped: true }); log(`${pn(s)} pone ${cn(c)} en el campo girada.`); }
+  shuffle(G.p[s].lib); render();
+}
+l31Op('l48Hawk', 'Si ese jugador controla más tierras que tú, vuelve a tu mano y puedes buscar una Llanura y ponerla en el campo girada', function (op, ctx) { return l48HawkRun(ctx, null); }, async function (op, pr) { return l48HawkRun(pr.ctx, pr); });
+// Guff Rewrites History: the caster chooses one nonenchantment, nonland permanent of each player
+const l48GuffOk = (c, s) => c && c.zone === 'bf' && !isLand(c) && !isType(c, 'enchantment') && (c.ctl === s || !l27Hexp(c, s));
+async function l48GuffRun(ctx, pr) {
+  const s = ctx.seat; const got = [];
+  for (const o of aliveSeats()) {
+    const l = permsOf(o).filter(c => l48GuffOk(c, s)); if (!l.length) continue;
+    let c;
+    if (pr) c = __R(ME, G, await pickFromList(l, `${pr.title}: elige el permanente de ${o === s ? 'tuyo' : G.p[o].name}`)) || l[0];
+    else c = o === s ? bestBy(l, x => -value(x) + (x.token ? 3 : 0)) : bestBy(l, x => value(x));
+    got.push({ o, c });
+  }
+  for (const { c } of got) { const own = c.owner; moveCard(c, 'lib'); shuffle(G.p[own].lib); }
+  if (got.length) log(`${got.map(z => cn(z.c)).join(', ')} se baraja${got.length > 1 ? 'n' : ''} en la biblioteca de su propietario.`, 'bad');
+  for (const { o } of got) {
+    if (!alive(o)) continue;
+    const r = fxReveal(o, x => !isLand(x));
+    if (r.hit) { moveCard(r.hit, 'exile'); r.hit.fxTmp = false; }
+    fxBottomRandom(o, r.seen.filter(x => x !== r.hit));
+    if (!r.hit) { log(`${pn(o)} no encuentra ninguna carta que no sea tierra.`); continue; }
+    log(`${pn(o)} exilia ${cn(r.hit)} y puede lanzarla sin pagar su coste.`);
+    seatOps(o, [{ k: 'l48FreeCast', id: r.hit.id }], { src: l28Src(ctx) }, 'Guff Rewrites History');
+  }
+}
+l31Op('l48Guff', 'Baraja un permanente de cada jugador en su biblioteca; cada uno exilia hasta una no tierra y puede lanzarla gratis', function (op, ctx) { return l48GuffRun(ctx, null); }, async function (op, pr) { return l48GuffRun(pr.ctx, pr); });
+l31Op('l48FreeCast', 'Puedes lanzar la carta exiliada sin pagar su coste', function (op, ctx) { const c = G.cards[op.id]; if (c && c.zone === 'exile') (G.pcast || (G.pcast = [])).push({ s: ctx.seat, id: c.id }); },
+  async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'exile') return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿lanzar ${D(c).name} sin pagar su coste?`, D(c).type_line || ''))) { log(`Lanzas ${cn(c)} sin pagar su coste.`); __R(ME, G, await castSpell(ME, c, { free: true })); } });
+// Promise of Loyalty
+l31Op('l48Promise', 'Cada jugador pone un contador de voto en una criatura y sacrifica el resto; esas criaturas no pueden atacarte', function (op, ctx) { for (const o of aliveSeats()) seatOps(o, [{ k: 'l48PromiseKeep', by: ctx.seat }], { src: l28Src(ctx) }, 'Promise of Loyalty'); });
+function l48PromiseDo(s, keep, by) { const cs = permsOf(s).filter(isCreature); if (!cs.length) return; if (!keep || !cs.includes(keep)) keep = bestBy(cs, c => value(c)); addCounters(keep, 1, 'vow', true); keep.l48VowBy = [...(keep.l48VowBy || []), by]; const gone = cs.filter(c => c !== keep); for (const c of gone) sacrifice(c); log(`${pn(s)} pone un contador de voto en ${cn(keep)}${gone.length ? ' y sacrifica ' + gone.map(cn).join(', ') : ''}.`, 'bad'); sba(); }
+l31Op('l48PromiseKeep', 'Elige la criatura que conservas', function (op, ctx) { l48PromiseDo(ctx.seat, null, op.by); }, async function (op, pr) { const cs = permsOf(pr.ctx.seat).filter(isCreature); if (!cs.length) return; const k = cs.length === 1 ? cs[0] : __R(ME, G, await pickFromList(cs, `${pr.title}: elige la criatura que conservas (pondrás un contador de voto en ella; sacrificas el resto)`)); l48PromiseDo(pr.ctx.seat, k, op.by); });
+
+// Deploy the Gatewatch
+async function l48DeployRun(ctx, pr) {
+  const s = ctx.seat; const top = l41Lib(s).slice(0, 7); const got = [];
+  for (let i = 0; i < 2; i++) {
+    const l = top.filter(c => l48IsPWCard(c) && !got.includes(c) && !got.some(g => D(g).name === D(c).name)); if (!l.length) break;
+    const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige un planeswalker para el campo (${i + 1} de hasta 2; Cancelar para terminar)`)) : bestBy(l, x => value(x) + (D(x).cmc || 0)); if (!c) break; got.push(c);
+  }
+  for (const c of got) moveCard(c, 'bf', { ctl: s });
+  fxBottomRandom(s, top.filter(c => !got.includes(c) && c.zone === 'lib'));
+  log(`${pn(s)} mira las siete de arriba${got.length ? ' y pone en el campo ' + got.map(cn).join(' y ') : ' y no encuentra planeswalkers'}; el resto va al fondo.`); sba(); render();
+}
+l31Op('l48Deploy', 'Mira las siete de arriba; pon hasta dos planeswalkers en el campo y el resto al fondo', function (op, ctx) { return l48DeployRun(ctx, null); }, async function (op, pr) { return l48DeployRun(pr.ctx, pr); });
+
+// Semester's End: exiled now, back at the beginning of the next end step with one more counter
+const l48SemOk = (c, s) => c && c.zone === 'bf' && c.ctl === s && (isCreature(c) || isPW(c));
+function l48SemesterBotPick(s) { return permsOf(s).filter(c => l48SemOk(c, s) && !c.token && (isPW(c) || abOf(D(c)).etb.length)); }
+async function l48SemesterRun(ctx, pr) {
+  const s = ctx.seat; let got = [];
+  if (!pr) got = l48SemesterBotPick(s);
+  else for (;;) { const l = permsOf(s).filter(c => l48SemOk(c, s) && !got.includes(c)); if (!l.length) break; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige otra criatura o planeswalker tuyo para exiliar (Cancelar para terminar; llevas ${got.length})`)); if (!c) break; got.push(c); }
+  const back = [];
+  for (const c of got) { const tok = c.token; moveCard(c, 'exile'); if (!tok && c.zone === 'exile') back.push(c.id); }
+  if (got.length) log(`${pn(s)} exilia ${got.map(cn).join(', ')}; ${back.length ? 'volverán al campo al inicio del próximo paso final' : 'las fichas no vuelven'}.`);
+  for (const id of back) (G.l48EndBack ||= []).push({ id, t: l48T(), to: 'bf', bonus: true });
+}
+l31Op('l48Semester', 'Exilia criaturas y/o planeswalkers tuyos; vuelven en el próximo paso final con un contador más', function (op, ctx) { return l48SemesterRun(ctx, null); }, async function (op, pr) { return l48SemesterRun(pr.ctx, pr); });
+
+/* ---------- loyalty abilities twice each turn (Oath of Teferi) and The Chain Veil ---------- */
+l31Op('l48Veil', 'Cada planeswalker tuyo puede activar una habilidad de lealtad más este turno', function (op, ctx) { const p = G.p[ctx.seat]; p.l48Veil = p.l48Veil && p.l48Veil.t === l48T() ? { t: l48T(), n: p.l48Veil.n + 1 } : { t: l48T(), n: 1 }; log(`Este turno, cada planeswalker de ${pn(ctx.seat)} puede activar una habilidad de lealtad más.`); });
+function l48LoyAllowed(c) { const s = c.ctl, p = G.p[s]; return 1 + (permsOf(s).some(x => AB(x).l48Twice) ? 1 : 0) + (p.l48Veil && p.l48Veil.t === l48T() ? p.l48Veil.n : 0); }
+const l48LoyUsed = c => (c.l48Loy && c.l48Loy.t === l48T() ? c.l48Loy.n : (c.loyTurn === l48T() ? 1 : 0));
+{ const _ac48 = actCondOk; actCondOk = function (act, c, s) {
+  try {
+    if (act && act.loy != null && c && c.loyTurn === l48T() && l48LoyUsed(c) < l48LoyAllowed(c)) { const keep = c.loyTurn; c.loyTurn = -1; try { return _ac48.apply(this, arguments); } finally { c.loyTurn = keep; } }
+  } catch (e) { console.error(e); }
+  return _ac48.apply(this, arguments);
+}; }
+{ const _ma48 = x26MarkAct; x26MarkAct = function (act, c) {
+  try { if (G && act && act.loy != null && c) { c.l48Loy = { t: l48T(), n: c.l48Loy && c.l48Loy.t === l48T() ? c.l48Loy.n + 1 : 1 }; G.p[c.ctl].l48LoyT = l48T(); } } catch (e) { console.error(e); }
+  return _ma48.apply(this, arguments);
+}; }
+
+/* ---------- combat ---------- */
+// Jace +1: −1/−0 to the attackers of the opponents; Jaya's Phoenix: back from the graveyard when a planeswalker spell is cast
+{ const _fe48 = fxEv; fxEv = function (ev, info) {
+  const r = _fe48.apply(this, arguments);
+  l48Ok(() => {
+    if (!G || !info) return;
+    if (ev === 'attack' && info.c && info.c.zone === 'bf') for (const s of aliveSeats()) { if (G.p[s].l48Shrink != null && oppsOf(s).includes(info.c.ctl)) { info.c.tp = (info.c.tp || 0) - 1; log(`${cn(info.c)} obtiene -1/-0 (Jace, Architect of Thought).`); } }
+    if (ev === 'cast' && info.c && info.ctl != null && l48IsPWCard(info.c) && G.p[info.ctl]) for (const id of G.p[info.ctl].gy.slice()) { const g = G.cards[id]; if (g && g.zone === 'gy' && abOf(D(g)).l48PhoenixGy) seatOps(info.ctl, [{ k: 'l48PhoenixRet', id: g.id }], { src: g }, D(g).name); }
+  });
+  return r;
+}; }
+// attack taxes (Onakke Oathkeeper, Norn's Annex), Silent Arbiter, Gideon Jura +2
+function l48Taxes(s, attacks) {
+  for (const d of [...new Set(attacks.map(a => a.to))]) {
+    const annex = permsOf(d).filter(x => AB(x).l48Annex).length, onak = permsOf(d).filter(x => AB(x).l48Onakke).length;
+    if (!annex && !onak) continue;
+    let mine = attacks.filter(a => a.to === d).sort((x, y) => P(G.cards[x.id]) - P(G.cards[y.id]));
+    const cost = list => ({ g: onak * list.filter(a => a.pw != null).length, w: annex * list.length });
+    // {W/P}: white mana if possible, otherwise 2 life (keeping at least 1 life)
+    const plan = list => { const k = cost(list); if (!k.g && !k.w) return { sol: null, life: 0 }; for (let wm = k.w; wm >= 0; wm--) { const life = (k.w - wm) * 2; if (life && G.p[s].life - life < 1) continue; const sol = solve(s, { generic: k.g, pips: Array(wm).fill(['W']) }); if (sol || (!k.g && !wm)) return { sol, life }; } return null; };
+    let pl = plan(mine);
+    while (mine.length && !pl) { const drop = mine.shift(); attacks = attacks.filter(a => a !== drop); pl = plan(mine); }
+    if (!mine.length) { log(`${pn(s)} no puede pagar el impuesto para atacar a ${pn(d)}.`); if (!isBotSeat(s)) toastTo(s, `No puedes pagar el impuesto para atacar a ${G.p[d].name}.`, true); continue; }
+    if (pl.sol) pay(s, pl.sol); if (pl.life) loseLife(s, pl.life);
+    const k = cost(mine); log(`${pn(s)} paga ${[k.g ? '{' + k.g + '}' : '', k.w ? k.w + ' × {W/P}' + (pl.life ? ` (${pl.life} vidas)` : '') : ''].filter(Boolean).join(' y ')} para atacar a ${pn(d)}${k.g ? ' y sus planeswalkers' : ''}.`);
+  }
+  return attacks;
+}
+{ const _dc48 = doCombat; doCombat = async function (s, attacks) {
+  try {
+    if (G && attacks && attacks.length) {
+      const lu = l48LureNow(s); if (lu) { const g = G.cards[lu.gid]; for (const a of attacks) { a.to = g.ctl; a.pw = g.id; } log(`Las criaturas de ${pn(s)} atacan a ${cn(g)} (Gideon Jura).`); }
+      if (permsAll().some(x => AB(x).l48ArbAtk) && attacks.length > 1) { const keep = isBotSeat(s) ? bestBy(attacks, a => P(G.cards[a.id])) : attacks[0]; attacks = [keep]; log(`Silent Arbiter: solo una criatura puede atacar; ataca ${cn(G.cards[keep.id])}.`); if (!isBotSeat(s)) toastTo(s, `Silent Arbiter: solo puede atacar una criatura (${D(G.cards[keep.id]).name}).`, true); }
+      attacks = l48Taxes(s, attacks);
+    }
+  } catch (e) { console.error('tanda 48 combat', e); }
+  return _dc48.call(this, s, attacks);
+}; }
+// Gideon Jura +2: the creatures of that player must attack this turn
+{ const _xu48 = xUpkeep; xUpkeep = function (s) {
+  l48Ok(() => {
+    if (G.l48Teyo && G.l48Teyo.by === s && l48T() > G.l48Teyo.t) G.l48Teyo = null;
+    if (G.p[s].l48Shrink != null && l48T() > G.p[s].l48Shrink) G.p[s].l48Shrink = null;
+    for (const z of G.l48Lure || []) if (z.pl === s && z.on == null && l48T() > z.t) { z.on = l48T(); const g = G.cards[z.gid]; if (g && g.zone === 'bf') { for (const c of permsOf(s).filter(isCreature)) c.l27MustT = l48T(); log(`Este turno, las criaturas de ${pn(s)} deben atacar a ${cn(g)} si pueden.`); } }
+    G.l48Lure = (G.l48Lure || []).filter(z => z.on == null || z.on === l48T());
+  });
+  return _xu48.apply(this, arguments);
+}; }
+// Silent Arbiter: one blocker per combat
+function l48FixBlocks(d, r, human) {
+  if (!permsAll().some(x => AB(x).l48ArbBlk)) return false;
+  const ids = Object.keys(r); if (!ids.length) return false;
+  const used = G.l48BlkC === G.combatId; const max = used ? 0 : 1;
+  if (ids.length <= max) { if (ids.length) G.l48BlkC = G.combatId; return false; }
+  const keep = max ? bestBy(ids.map(id => G.cards[id]).filter(Boolean), b => P(b) + T(b) * 0.1) : null;
+  for (const b of ids) if (!keep || +b !== keep.id) delete r[b];
+  if (keep) G.l48BlkC = G.combatId;
+  log(`Silent Arbiter: solo una criatura puede bloquear en cada combate${keep ? ` (bloquea ${cn(keep)})` : ''}.`); if (human) toastTo(d, 'Silent Arbiter: solo puede bloquear una criatura en cada combate.', true);
+  return true;
+}
+{ const _ab48 = aiBlocks; aiBlocks = function (d, atks) { const r = _ab48.apply(this, arguments) || {}; l48Ok(() => l48FixBlocks(d, r, false)); return r; }; }
+{ const _ub48 = userBlocks; userBlocks = async function (d, atks) { const r = __R(ME, G, await _ub48.apply(this, arguments)) || {}; l48Ok(() => l48FixBlocks(d, r, true)); return r; }; }
+
+/* ---------- end step: The Chain Veil, Nahiri and Semester's End ---------- */
+{ const _xe48 = xEndStep; xEndStep = function (s) {
+  const r = _xe48.apply(this, arguments);
+  l48Ok(() => {
+    const veils = permsOf(s).filter(x => AB(x).l48VeilEnd).length;
+    if (veils && G.p[s].l48LoyT !== l48T() && !Object.values(G.cards).some(c => c && c.loyTurn === l48T() && c.ctl === s)) { loseLife(s, 2 * veils); log(`${pn(s)} no activó ninguna habilidad de lealtad este turno: pierde ${2 * veils} vidas (The Chain Veil).`, 'bad'); sba(); }
+    const due = (G.l48EndBack || []).filter(z => z.t <= l48T()); G.l48EndBack = (G.l48EndBack || []).filter(z => z.t > l48T());
+    for (const z of due) {
+      const c = G.cards[z.id]; if (!c) continue;
+      if (z.to === 'hand') { if (c.zone === 'bf') { moveCard(c, 'hand'); log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); } continue; }
+      if (c.zone !== 'exile') continue;
+      moveCard(c, 'bf', { ctl: c.owner }); if (c.zone !== 'bf') continue;
+      if (z.bonus) { if (isCreature(c)) addCounters(c, 1, 'p1', true); if (isPW(c)) c.cnt.loy = (c.cnt.loy || 0) + 1; }
+      log(`${cn(c)} vuelve al campo${z.bonus ? ' con un contador más' : ''}.`);
+    }
+    if (due.length) { recomputeMods(); sba(); render(); }
+  });
+  return r;
+}; }
+
+/* ---------- bots: when to cast the new spells ---------- */
+{ const _ss48 = spellScore; spellScore = function (s, c, phase, opsOverride) {
+  const r = _ss48.apply(this, arguments);
+  try {
+    const sp = AB(c).spell || []; const k = sp.length === 1 ? sp[0].k : null; if (!k) return r;
+    const opp = oppsOf(s).filter(alive);
+    if (k === 'l48Urza') { const v = l => l.filter(x => !isLand(x) && !l48Legend(x)).reduce((q, x) => q + value(x), 0); const theirs = opp.reduce((q, o) => q + v(permsOf(o)), 0), mine = v(permsOf(s)); return theirs - mine * 1.5 > 12 ? Math.max(r, 8) : 0; }
+    if (k === 'l48Promise') { const n = l => permsOf(l).filter(isCreature).length; const theirs = opp.reduce((q, o) => q + Math.max(0, n(o) - 1), 0), mine = Math.max(0, n(s) - 1); return theirs - mine * 2 >= 4 ? Math.max(r, 6) : 0; }
+    if (k === 'l48Semester') return phase === 2 && l48SemesterBotPick(s).length ? Math.max(r, 3) : 0;
+    if (k === 'l48Guff') return opp.some(o => permsOf(o).some(x => !isLand(x) && !isType(x, 'enchantment') && value(x) >= 5)) ? Math.max(r, 4) : 0;
+    if (k === 'l48Deploy') return Math.max(r, 4);
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- abilities of the deck that the engine read only in part ---------- */
+Object.assign(L31_TWO, {
+  'you draw x cards and ~ deals x damage to each opponent, where x is the number of planeswalkers you control': [{ k: 'l48GuffUlt' }],
+  'you draw x cards and commodore guff deals x damage to each opponent, where x is the number of planeswalkers you control': [{ k: 'l48GuffUlt' }],
+  'you and target opponent each draw a card': [{ k: 'l48YouOppDraw' }],
+  'each player draws a card': [{ k: 'l48EachDraw' }],
+  'draw a card and reveal it. remove a number of loyalty counters equal to that card\'s mana value from ~': [{ k: 'l48JaceMM' }],
+  'draw a card and reveal it. remove a number of loyalty counters equal to that card\'s mana value from jace, mirror mage': [{ k: 'l48JaceMM' }],
+  'put a +1/+1 counter on each creature you control and a loyalty counter on each other planeswalker you control': [{ k: 'l48AjaniTwo' }],
+  'for each opponent, return up to one target nonland permanent that player controls to its owner\'s hand': [{ k: 'l48VronosBounce' }],
+  'exile another target permanent you control. return it to the battlefield under its owner\'s control at the beginning of the next end step': [{ k: 'l48Flicker' }],
+  'you gain 2 life. add {u}, {r}, or {w}. spend this mana only to cast a noncreature spell': [{ k: 'gain', n: 2 }, { k: 'l48NarsetMana' }],
+  'draw a card, then you may discard a card. when you discard a nonland card this way, ~ deals damage equal to that card\'s mana value to target creature or planeswalker': [{ k: 'l48NarsetLoot' }],
+  'draw a card, then you may discard a card. when you discard a nonland card this way, narset of the ancient way deals damage equal to that card\'s mana value to target creature or planeswalker': [{ k: 'l48NarsetLoot' }]
+});
+l31Op('l48GuffUlt', 'Robas X cartas y haces X de daño a cada oponente (X = planeswalkers que controlas)', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const n = l48PWs(s).length; if (!n) return; drawCards(s, n); for (const o of oppsOf(s).filter(alive)) damagePlayer(o, n, src); log(`${pn(s)} roba ${n} carta${n > 1 ? 's' : ''} y ${src ? cn(src) : ''} hace ${n} de daño a cada oponente.`, 'bad'); sba(); });
+EOE_TGT.l48YouOppDraw = { valid: (op, ctx, x) => !!(x && x.pl != null && x.pl !== ctx.seat && alive(x.pl) && oppsOf(ctx.seat).includes(x.pl)), target: (op, ctx) => { const o = bestBy(oppsOf(ctx.seat).filter(alive), o => -G.p[o].hand.length); return o == null ? null : { pl: o }; } };
+l31Op('l48YouOppDraw', 'Tú y un oponente objetivo robáis una carta', function (op, ctx, t) { const s = ctx.seat; drawCards(s, 1); if (t && t.pl != null && alive(t.pl)) drawCards(t.pl, 1); log(`${pn(s)}${t && t.pl != null ? ' y ' + pn(t.pl) : ''} roban una carta.`); });
+l31Op('l48EachDraw', 'Cada jugador roba una carta', function (op, ctx) { const s = ctx.seat; const order = [0, 1, 2, 3].map(k => (s + k) % 4).filter(alive); for (const o of order) drawCards(o, 1); log('Cada jugador roba una carta.'); });
+l31Op('l48JaceMM', 'Roba una carta y muéstrala; quita de este planeswalker tantos contadores de lealtad como su valor de maná', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const h0 = G.p[s].hand.length; drawCards(s, 1); const c = G.p[s].hand.length > h0 ? G.cards[G.p[s].hand[G.p[s].hand.length - 1]] : null; if (!c) return; const n = D(c).cmc || 0; log(`${pn(s)} roba y muestra ${cn(c)} (valor de maná ${n}).`); if (src && src.zone === 'bf' && n) { src.cnt.loy = Math.max(0, (src.cnt.loy || 0) - n); log(`${cn(src)} pierde ${n} contador${n > 1 ? 'es' : ''} de lealtad.`); sba(); } });
+l31Op('l48AjaniTwo', 'Un contador +1/+1 en cada criatura tuya y uno de lealtad en cada otro planeswalker tuyo', function (op, ctx) { const s = ctx.seat, src = l28Src(ctx); const cs = permsOf(s).filter(isCreature); for (const c of cs) addCounters(c, 1, 'p1', true); const pw = l48PWs(s).filter(c => !src || c.id !== src.id); for (const c of pw) c.cnt.loy = (c.cnt.loy || 0) + 1; log(`${pn(s)} pone un contador +1/+1 en ${cs.length} criatura${cs.length === 1 ? '' : 's'} y uno de lealtad en ${pw.length} planeswalker${pw.length === 1 ? '' : 's'}.`); });
+async function l48VronosBounceRun(ctx, pr) {
+  const s = ctx.seat; const got = [];
+  for (const o of oppsOf(s).filter(alive)) {
+    const l = permsOf(o).filter(c => !isLand(c) && !l27Hexp(c, s)); if (!l.length) continue;
+    const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige hasta un permanente no tierra de ${G.p[o].name} (Cancelar = ninguno)`)) : bestBy(l, x => value(x) + (x.token ? 2 : 0));
+    if (c) got.push(c);
+  }
+  for (const c of got) moveCard(c, 'hand');
+  if (got.length) log(`${got.map(cn).join(', ')} ${got.length > 1 ? 'vuelven' : 'vuelve'} a la mano de su propietario.`);
+}
+l31Op('l48VronosBounce', 'Por cada oponente, devuelve hasta un permanente no tierra suyo a la mano de su propietario', function (op, ctx) { return l48VronosBounceRun(ctx, null); }, async function (op, pr) { return l48VronosBounceRun(pr.ctx, pr); });
+EOE_TGT.l48Flicker = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && (!ctx.src || c.id !== ctx.src.id)); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => (!ctx.src || c.id !== ctx.src.id) && !c.token), c => (isPW(c) ? 6 - (c.cnt.loy || 0) * 0.5 : 0) + (isCreature(c) && abOf(D(c)).etb.length ? 4 : 0) + (isLand(c) ? 1 : 0) - (isCreature(c) && !abOf(D(c)).etb.length ? 2 : 0)) };
+l31Op('l48Flicker', 'Exilia otro permanente tuyo; vuelve al campo al inicio del próximo paso final', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; const tok = t.token; moveCard(t, 'exile'); if (!tok && t.zone === 'exile') { (G.l48EndBack ||= []).push({ id: t.id, t: l48T(), to: 'bf' }); log(`${cn(t)} se exilia; volverá al campo al inicio del próximo paso final.`); } else log(`${cn(t)} se exilia.`); });
+// floating mana that can only be spent on noncreature spells (Narset) or on planeswalker spells (Interplanar Beacon, Commodore Guff's Wizards)
+{ const _fc48 = fullCost; fullCost = function (c, s) { const r = _fc48.apply(this, arguments); try { if (r && c && D(c)) { r.l48nc = !isCreatureCard(c) && !isLand(c); r.l48pw = l48IsPWCard(c); } } catch (e) { console.error(e); } return r; }; }
+{ const _mu48 = manaUnits; manaUnits = function (s, excl, cost) {
+  const r = _mu48.apply(this, arguments);
+  try {
+    const pool = G.p[s].pool || [];
+    return r.filter(u => {
+      if (u.pool != null) { const e = pool[u.pool]; if (e && e.l48nc && !(cost && cost.l48nc)) return false; if (e && e.l48pw && !(cost && cost.l48pw)) return false; }
+      if (u.c && AB(u.c).l48OnlyPW && !(cost && cost.l48pw)) return false;
+      return true;
+    });
+  } catch (e) { console.error(e); }
+  return r;
+}; }
+// Sparkshaper Visionary (the engine read only the scry of the granted ability) and the mana of Commodore Guff's Wizards; checked once per card
+{ const _ab48m = abOf; abOf = function (d) {
+  const a = _ab48m.apply(this, arguments);
+  try {
+    if (a && d && a !== EMPTY_AB && !a.l48Chk) {
+      a.l48Chk = true; const o = d.oracle_text || '';
+      if (a.combatStart && /at the beginning of combat on your turn, choose any number of target planeswalkers you control\. until end of turn, they become 3\/3 blue bird creatures/i.test(o)) a.combatStart = [{ k: 'l48Spark' }];
+      if (a.mana && /^\{t\}: add \{[wubrgc]\}\. spend this mana only to cast a planeswalker spell\.?$/i.test(o.trim())) a.l48OnlyPW = true;
+    }
+  } catch (e) { console.error(e); }
+  return a;
+}; }
+function l48AddRestricted(s, cols, kind) { const p = G.p[s]; p.pool = p.pool || []; for (const c of cols) p.pool.push({ src: -1, cols: [c], cre: false, [kind]: true }); log(`${pn(s)} añade ${cols.map(c => '{' + c + '}').join('')} (solo para ${kind === 'l48pw' ? 'hechizos de planeswalker' : 'hechizos que no sean criatura'}).`); }
+const l48ColorFor = (s, cols, f) => bestBy(cols, col => l41Hand(s).filter(f).reduce((q, c) => q + parseCost(D(c).mana_cost).pips.filter(p => p.includes(col)).length, 0) + Math.random() * 0.01);
+l31Op('l48NarsetMana', 'Añade {U}, {R} o {W} (solo para hechizos que no sean criatura)', function (op, ctx) { const s = ctx.seat; l48AddRestricted(s, [l48ColorFor(s, ['U', 'R', 'W'], c => !isCreatureCard(c) && !isLand(c))], 'l48nc'); },
+  async function (op, pr) { const i = __R(ME, G, await askChoice(`${pr.title}: elige el color del maná (solo para hechizos que no sean criatura)`, ['Azul {U}', 'Rojo {R}', 'Blanco {W}'])); l48AddRestricted(pr.ctx.seat, [['U', 'R', 'W'][i] || 'U'], 'l48nc'); });
+async function l48NarsetLootRun(ctx, pr) {
+  const s = ctx.seat, src = l28Src(ctx); drawCards(s, 1);
+  const tgts = () => permsAll().filter(c => (isCreature(c) || isPW(c)) && !l27Hexp(c, s));
+  let d = null, t = null;
+  if (!pr) {
+    const cands = l41Hand(s).filter(c => !isLand(c) && (D(c).cmc || 0) > 0);
+    for (const c of cands.sort((a, b) => value(a) - value(b))) { const n = D(c).cmc || 0; const k = bestBy(tgts().filter(x => x.ctl !== s && (isCreature(x) ? toughLeft(x) <= n : (x.cnt.loy || 0) <= n)), x => value(x)); if (k && value(k) > value(c)) { d = c; t = k; break; } }
+  } else {
+    d = __R(ME, G, await pickFromList(l41Hand(s), `${pr.title}: puedes descartar una carta (Cancelar = no descartar)`));
+    if (d && !isLand(d) && tgts().length) t = __R(ME, G, await pickFromList(tgts(), `${pr.title}: ${D(d).cmc || 0} de daño a una criatura o planeswalker`));
+  }
+  if (!d) return;
+  moveCard(d, 'gy'); log(`${pn(s)} descarta ${cn(d)}.`);
+  const n = isLand(d) ? 0 : (D(d).cmc || 0);
+  if (t && t.zone === 'bf' && n > 0) { dealDamage(t, n, src); log(`${src ? cn(src) : pn(s)} hace ${n} de daño a ${cn(t)}.`, 'bad'); sba(); }
+}
+l31Op('l48NarsetLoot', 'Roba una carta; puedes descartar una: si no es tierra, hace tanto daño como su valor de maná a una criatura o planeswalker', function (op, ctx) { return l48NarsetLootRun(ctx, null); }, async function (op, pr) { return l48NarsetLootRun(pr.ctx, pr); });
+// Interplanar Beacon: {1}, {T}: two mana of different colors, only for planeswalker spells (people activate it before casting)
+l31Op('l48BeaconMana', 'Añade dos manás de colores distintos (solo para hechizos de planeswalker)', function (op, ctx) { const s = ctx.seat; const a = l48ColorFor(s, ['W', 'U', 'B', 'R', 'G'], l48IsPWCard); const b = l48ColorFor(s, ['W', 'U', 'B', 'R', 'G'].filter(x => x !== a), l48IsPWCard); l48AddRestricted(s, [a, b], 'l48pw'); },
+  async function (op, pr) { const C = ['W', 'U', 'B', 'R', 'G'], N = { W: 'Blanco', U: 'Azul', B: 'Negro', R: 'Rojo', G: 'Verde' }; const i = __R(ME, G, await askChoice(`${pr.title}: primer color`, C.map(c => `${N[c]} {${c}}`))); const a = C[i] || 'W'; const rest = C.filter(c => c !== a); const j = __R(ME, G, await askChoice(`${pr.title}: segundo color (distinto)`, rest.map(c => `${N[c]} {${c}}`))); l48AddRestricted(pr.ctx.seat, [a, rest[j] || rest[0]], 'l48pw'); });
+// Sparkshaper Visionary
+async function l48SparkRun(ctx, pr) {
+  const s = ctx.seat; let got = [];
+  if (!pr) got = l48PWs(s);
+  else for (;;) { const l = l48PWs(s).filter(c => !got.includes(c)); if (!l.length) break; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige otro planeswalker tuyo que se convierte en Pájaro 3/3 (Cancelar para terminar)`)); if (!c) break; got.push(c); }
+  for (const c of got) { l48Animate(c, 3, 3, ['Bird'], ['flying', 'hexproof']); c.l48SparkT = l48T(); }
+  if (got.length) log(`${got.map(cn).join(', ')} ${got.length > 1 ? 'son Pájaros 3/3' : 'es un Pájaro 3/3'} con vuelo y antimaleficio hasta el final del turno.`);
+}
+l31Op('l48Spark', 'Tus planeswalkers elegidos son Pájaros 3/3 con vuelo y antimaleficio hasta el final del turno', function (op, ctx) { return l48SparkRun(ctx, null); }, async function (op, pr) { return l48SparkRun(pr.ctx, pr); });
+{ const _ch48 = ewCombatHit; ewCombatHit = function (x) { const r = _ch48.apply(this, arguments); l48Ok(() => { if (x && x.src && x.src.l48SparkT === l48T() && x.src.zone === 'bf' && x.n > 0) trigger(x.src, [{ k: 'scry', n: 1 }]); }); return r; }; }
+{ const _el48b = eoeLine; eoeLine = function (a, l, PE) {
+  try {
+    const t = l29T(l);
+    if (/^at the beginning of combat on your turn, choose any number of target planeswalkers you control\. until end of turn, they become 3\/3 blue bird creatures with flying, hexproof, and "whenever this creature deals combat damage to a player, scry 1\."/.test(t)) { a.combatStart.push({ k: 'l48Spark' }); return true; }
+    if (/^\{1\}, \{t\}: add two mana of different colors\. spend this mana only to cast planeswalker spells$/.test(t)) { a.acts.push(x26PlainAct({ generic: 1, tap: true, ops: [{ k: 'l48BeaconMana' }], text: l, x26NoBot: true })); return true; }
+  } catch (e) { console.error('l48Line', l, e); }
+  return _el48b.apply(this, arguments);
+}; }
+// copies that are «not legendary» (Jace, Mirror Mage, and the other non-legendary copies of the engine) are not hit by the legend rule
+{ const _lx48 = l36Exempt; l36Exempt = function (c) { if (c && c.x26NoLegend) return true; return _lx48.apply(this, arguments); }; }
 </script>
 
 <script src="/config.js"></script>

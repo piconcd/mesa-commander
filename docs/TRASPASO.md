@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 16-12-2026, tras la **tanda 47** (arreglo de la sobrecarga).
+Última actualización: 16-12-2026, tras la **tanda 48** (cartas del precon «Planeswalker Party»).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **48**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «48» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **49**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «49» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -41,7 +41,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 | Voz | `server/voice.js` | WebRTC. |
 | Catálogo | `server/rules-catalog.mjs` | Descarga cada día las cartas Oracle de Scryfall (refresca los textos de los mazos) y el reglamento oficial (solo se guarda). |
 | Motor nativo nuevo | `server/engine/*.mjs` | Experimental, **no se usa**. No conectarlo sin que lo pidan. |
-| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **308** y pasan todas. |
+| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **322** y pasan todas. |
 | Planes del motor | `docs/rules-engine-migration.md`, `docs/migration-status.md` | Reglas grandes que faltan (capas, reemplazos…). |
 
 Detalles del modo servidor y de las convenciones del motor: ver `CLAUDE.md`.
@@ -85,6 +85,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 45 | Voz con datos móviles mediante un servidor TURN externo (Cloudflare). **Retirada**: no se llegó a activar y se deshizo (`git revert`); el problema de la voz con datos móviles sigue pendiente. |
 | 46 | Tercera tanda de `CDH`: 16 cartas más. Daño doblado o prevenido antes de hacerse, para que vínculo vital y daño de comandante cuenten bien (Twinflame Tyrant, Gisela, Temple Altisaur, Bloodletter of Aclazotz), disparos extra (Veyran, Isshin, Delney), maná rojo que no se pierde (Ashling, Electro), Mauhúr, Rith, The Skullspore Nexus, Hunting Velociraptor, Sephara, Torrential Gearhulk y el emblema de Serra the Benevolent. Nombres internos `l46`. |
 | 47 | Sobrecarga (overload): el motor resolvía cualquier hechizo con sobrecarga como Cyclonic Rift (devolver a la mano todo lo que no controlas), así que Damn, Vandalblast o Mizzium Mortars con sobrecarga hacían eso. Ahora se lee el texto de la carta cambiando «target» por «each». 16 de las 27 cartas con sobrecarga funcionan; las otras 11 avisan de que hay que hacerlo a mano y salen en «Comprobar cartas». Los bots solo eligen la sobrecarga cuando les compensa (Damn no, si destruiría sus propias criaturas). Nombres internos `l47`. |
+| 48 | Precon «Planeswalker Party» (*Commander Masters*, Commodore Guff): de sus 85 cartas distintas, 31 tenían algo sin automatizar y ahora quedan 4. Contadores de lealtad (Commodore Guff, Gatewatch Beacon, Oath of Gideon, Forge of Heroes), habilidades de lealtad dos veces por turno (Oath of Teferi, The Chain Veil), impuestos y límites de ataque (Onakke Oathkeeper, Norn's Annex, Silent Arbiter, Promise of Loyalty, Teyo), planeswalkers que se convierten en criaturas (Sarkhan, Gideon Jura, Vronos, Sparkshaper Visionary), el emblema de Ajani, maná solo para planeswalkers o no criaturas (Interplanar Beacon, Narset, fichas de Guff) y habilidades que el motor leía a medias (Jace Beleren +2, Teyo +1, Guff −3, Ajani −2, Vronos −2, Oath of Teferi…). También arregla la regla de leyendas para las copias «no legendarias». Nombres internos `l48`. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 
@@ -106,7 +107,8 @@ No publiques porcentajes de cobertura sin haberlos medido.
    - Y otras sueltas (Master of Cruelties, que exige atacar solo; Angel of Jubilation; Gisela, the Broken Blade, que necesita fusionar; Transpose; Welcome to . . .; Skrelv; Quicksilver Elemental…). Lista completa en el informe `tanda46.md` de Miguel.
 2. **Lo que sigue fallando de lo más jugado** (fuera de `CDH`): Phyrexian Metamorph, Vesuva, Strionic Resonator, Dryad of the Ilysian Grove, Yavimaya, Mystic Forge, Veil of Summer, Puresteel Paladin, Clever Concealment… Casi todas necesitan copias, cambios de tipo de tierra, fases o lanzar desde la biblioteca.
 3. **Reglas grandes del motor** (ver `docs/rules-engine-migration.md`): capas, efectos de reemplazo generales, copias, fases. Desbloquearían muchas cartas de golpe, pero son trabajo largo y delicado.
-4. Planeswalkers: 260 habilidades de lealtad aún «a mano» (casi todas textos únicos). Falta también «hasta tu próximo turno, una criatura recibe −N/−N» (modificadores que duren hasta el siguiente turno).
+4. **Planeswalker Party** (tanda 48), lo que falta: copiar habilidades (Jaya's Phoenix, la parte de copiar; Leori, Sparktouched Hunter; Repeated Reverberation) y la fase (Vronos, Masked Inquisitor +1). Además, Sparkshaper Visionary convierte a los planeswalkers en criaturas pero siguen contando como planeswalkers, y los impuestos de Norn's Annex se pagan solos (maná blanco si hay, si no 2 vidas).
+5. Planeswalkers: 260 habilidades de lealtad aún «a mano» (casi todas textos únicos). Falta también «hasta tu próximo turno, una criatura recibe −N/−N» (modificadores que duren hasta el siguiente turno).
 
 ## 6. Cómo hacer una tanda (forma de trabajar que ha funcionado)
 
