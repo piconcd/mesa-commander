@@ -30633,6 +30633,369 @@ L31_TWO['reveal the top x cards of your library. you may put a nonland permanent
   try { if (G && !G.over && ev === 'l29dmg' && info && info.cmb && info.c && isCreature(info.c) && ['kraken', 'leviathan', 'octopus', 'serpent'].some(t => l42Typ(info.c, t))) for (const x of l54Has('l54Kraken').filter(x => x.ctl === info.c.ctl)) trigger(x, parseEffects('create a 9/9 blue kraken creature token')); } catch (e) { console.error('l54 kraken', e); }
   return r; }; }
 { const _el54f = eoeLine; eoeLine = function (a, l, PE) { try { if (/^whenever a kraken, leviathan, octopus, or serpent you control deals combat damage to a player, create a 9\/9 blue kraken creature token\.?$/.test(l29T(l)) && l31Flag(a, 'l54Kraken', true)) return true; } catch (e) { console.error(e); } return _el54f.apply(this, arguments); }; }
+/* =====================================================================
+   Tanda 55: the cards of the precon «Doom Prevails» (Marvel Super Heroes Commander, commander Doctor Doom, King of
+   Latveria) that did not work, or that the engine read only in part. Connive triggers (Glorious Purpose, Iron Monger,
+   Ultron), discard triggers (Doctor Doom, Containment Construct, Currency Converter), suspend given by a card (Kang Prime,
+   Doom's Time Platform), miracle {0} (Molecule Man), Lady Loki, Helmut Zemo, Loki and Living Laser (attacking copies),
+   Stilt-Man, Klaw, Batroc (multikicker), Titania (melee for the others), Typhoid Mary, Extract Power, Progenitor's Icon,
+   and the cards read wrongly: Damocles Base (villainous choice), Killmonger, Kang Dynasty, Age of Ultron, Endless Ranks of
+   HYDRA, Loki's Scepter and Lethal Scheme. Still to do: Archnemesis (an Aura that enchants a player).
+   ===================================================================== */
+const l55Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 55', e); return undefined; } };
+const l55T = () => G.turnsTaken;
+const l55Villain = c => !!c && (l42Typ(c, 'villain') || !!abOf(D(c)).changeling);
+const l55Disc = s => { const m = l28Mem(); return m ? m.disc.filter(x => x === s).length : 0; };
+const l55Src = ctx => l28Src(ctx);
+const L55_ROBOT = { name: 'Robot Villain', p: 2, t: 2, colors: [], type: 'Token Artifact Creature — Robot Villain', artifact: true };
+const L55_ROGUE = { name: 'Rogue', p: 2, t: 2, colors: ['B'], type: 'Token Creature — Rogue' };
+const L55_HYDRA = { name: 'Villain', p: 2, t: 1, colors: ['B'], kws: ['menace'], type: 'Token Creature — Villain' };
+function l55Tok(s, spec, n = 1) { let k = 0; for (let i = 0; i < n * (typeof fxTokMult === 'function' ? fxTokMult(s) : 1); i++) { if (tokenCap(s)) break; makeToken(s, spec); k++; } return k; }
+function l55Treasure(s) { runOpsAI([{ k: 'treasure', n: 1 }], { seat: s }); }
+// a «may» decision of player s: bots decide now, humans get a prompt
+function l55Ask(s, k, extra, title, src) { seatOps(s, [Object.assign({ k }, extra || {})], { src: src || null }, title); }
+
+/* ---------- connive: an event when a creature connives ---------- */
+{ const _cg55 = CHGEN.fxConnive; CHGEN.fxConnive = function* (s, op, ctx) {
+  yield* _cg55.call(this, s, op, ctx);
+  l55Ok(() => { const c = ctx && ctx.src && G.cards[ctx.src.id]; if (c && c.zone === 'bf' && isCreature(c)) fxEv('l55connive', { c, ctl: c.ctl, s: c.ctl }); });
+}; }
+
+/* ---------- suspend given by a card (Kang Prime, Doom's Time Platform) ---------- */
+function l55Suspend(c, n) { if (!c || c.zone !== 'exile') return; c.fxTmp = false; c.cnt = c.cnt || {}; c.cnt.time = n; c.l55Susp = true; (G.l55Susp ||= []).push(c.id); log(`${cn(c)} queda exiliada con ${n} contadores de tiempo (suspender).`); }
+{ const _xu55 = xUpkeep; xUpkeep = function (s) {
+  l55Ok(() => {
+    for (const id of (G.l55Susp || []).slice()) {
+      const c = G.cards[id]; if (!c || c.zone !== 'exile' || !c.l55Susp) { G.l55Susp = G.l55Susp.filter(x => x !== id); continue; }
+      if (c.owner !== s) continue;
+      c.cnt.time = Math.max(0, (c.cnt.time || 0) - 1); log(`${cn(c)}: se quita un contador de tiempo (quedan ${c.cnt.time}).`);
+      if (c.cnt.time > 0) continue;
+      G.l55Susp = G.l55Susp.filter(x => x !== id); c.l55Susp = false; c.l55SuspHaste = true;
+      log(`${pn(s)} puede lanzar ${cn(c)} sin pagar su coste (suspender).`);
+      l55Ask(s, 'l48FreeCast', { id: c.id }, 'Suspender');
+    }
+    for (const c of permsAll()) if (c.l55KangDraw && c.l55KangDraw.by === s && l55T() > c.l55KangDraw.t) c.l55KangDraw = null;
+  });
+  return _xu55.apply(this, arguments);
+}; }
+
+/* ---------- lines ---------- */
+function l55Line(a, l) {
+  const t = l29T(l);
+  // Doctor Doom, King of Latveria
+  if (/^whenever you discard one or more land cards, each opponent loses 2 life$/.test(t))
+    return x26Trig(a, { ev: 'x26discard', who: 'you', run: (x, info) => { const c = info.c; if (!c || !isLand(c) || c.owner !== x.ctl) return; const key = l55T() + ':' + G.log.length; if (x.l55DoomKey === key) return; x.l55DoomKey = key; const os = oppsOf(x.ctl).filter(alive); for (const o of os) loseLife(o, 2); log(`${cn(x)}: cada oponente pierde 2 vidas (${pn(x.ctl)} descartó una tierra).`, 'bad'); x.l55DoomKey = l55T() + ':' + G.log.length; sba(); } });
+  // Containment Construct
+  if (/^whenever you discard a card, you may exile that card from your graveyard\. if you do, you may play that card this turn$/.test(t))
+    return x26Trig(a, { ev: 'x26discard', who: 'you', run: (x, info) => { const c = info.c; if (!c || c.owner !== x.ctl) return; l55Ask(x.ctl, 'l55ContExile', { id: c.id }, D(x).name, x); } });
+  // Currency Converter
+  if (/^whenever you discard a card, you may exile that card from your graveyard$/.test(t))
+    return x26Trig(a, { ev: 'x26discard', who: 'you', run: (x, info) => { const c = info.c; if (!c || c.owner !== x.ctl) return; l55Ask(x.ctl, 'l55ConvExile', { id: c.id, by: x.id }, D(x).name, x); } });
+  if (/^\{t\}: put a card exiled with (?:~|this artifact) into its owner's graveyard\. if it's a land card, create a treasure token\. if it's a nonland card, create a 2\/2 black rogue creature token$/.test(t)) { a.acts.push(x26PlainAct({ tap: true, ops: [{ k: 'l55ConvOut' }], text: l })); return true; }
+  // Progenitor's Icon
+  if (/^\{t\}: the next spell of the chosen type you cast this turn can be cast as though it had flash$/.test(t)) { a.acts.push(x26PlainAct({ tap: true, ops: [{ k: 'l55IconFlash' }], text: l, x26NoBot: true })); return true; }
+  // Lady Loki, Agent of Chaos
+  if (/^whenever you cast your first instant, sorcery, or villain spell each turn, exile it, then exile cards from the top of your library until you exile a nonland card\. ~ deals damage to each opponent equal to the difference between that spell's mana value and that nonland card's mana value\. you may cast that card without paying its mana cost$/.test(t)) return l31Flag(a, 'l55LadyLoki', true);
+  // Molecule Man
+  if (/^nonland cards in your hand have miracle \{0\}$/.test(t)) return l31Flag(a, 'l55Miracle', true);
+  // Puppet Master: the Treasure (the goad is read by the engine)
+  if (/^whenever one or more goaded creatures deal combat damage to one of your opponents, create a treasure token$/.test(t)) return l31Flag(a, 'l55Puppet', true);
+  // connive triggers
+  if (/^whenever a creature you control connives, put a \+1\/\+1 counter on that creature and a plan counter on ~$/.test(t))
+    return x26Trig(a, { ev: 'l55connive', who: 'you', run: (x, info) => { const c = info.c; if (!c || c.zone !== 'bf') return; addCounters(c, 1, 'p1', true); x.cnt.plan = (x.cnt.plan || 0) + 1; log(`${cn(c)} recibe un contador +1/+1 y ${cn(x)} un contador de plan (${x.cnt.plan}).`); if (x.cnt.plan === 6) l55Purpose(x); } });
+  if (/^when the sixth plan counter is put on ~, sacrifice it\. if you do, exile the top four cards of your library\. you may cast any number of spells from among them without paying their mana costs\. put the rest into your hand$/.test(t)) return l31Flag(a, 'l55PurposeEnd', true);
+  if (/^whenever a creature you control connives, put a \+1\/\+1 counter on each villain you control$/.test(t))
+    return x26Trig(a, { ev: 'l55connive', who: 'you', run: (x, info) => { const l = permsOf(x.ctl).filter(c => isCreature(c) && l55Villain(c)); for (const c of l) addCounters(c, 1, 'p1', true); if (l.length) log(`${cn(x)}: cada Villano de ${pn(x.ctl)} recibe un contador +1/+1.`); } });
+  if (/^whenever a creature you control connives, you may pay \{1\}\. if you do, create a 2\/2 colorless robot villain artifact creature token$/.test(t))
+    return x26Trig(a, { ev: 'l55connive', who: 'you', run: (x, info) => { l55Ask(x.ctl, 'l55UltronPay', {}, D(x).name, x); } });
+  // Batroc the Leaper (multikicker)
+  if (/^~ enters with a \+1\/\+1 counter on (?:him|~) for each time (?:he|~) was kicked$/.test(t))
+    return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { if (info.c !== x) return; const n = x.ewKicked || x.kickN || 0; if (n) { addCounters(x, n, 'p1', true); log(`${cn(x)} entra con ${n} contador${n > 1 ? 'es' : ''} +1/+1.`); } } });
+  if (/^when ~ enters, (?:he|~) deals damage equal to (?:his|its) power to each of up to x targets, where x is the number of times (?:he|~) was kicked$/.test(t))
+    return x26Trig(a, { ev: 'enter', who: 'you', run: (x, info) => { const n = x.ewKicked || x.kickN || 0; if (info.c !== x || !(n > 0)) return; l55Ask(x.ctl, 'l55Batroc', { n }, D(x).name, x); } });
+  // Titania: the other creatures have melee
+  if (/^other creatures you control have melee$/.test(t)) return l31Flag(a, 'l55MeleeAll', true);
+  // Typhoid Mary
+  if (/^whenever ~ attacks, choose one at random\. if you discarded a card this turn, you choose one instead\.?/.test(t)) { a.attack.push({ k: 'l55Typhoid' }); a.l55Typhoid = true; return true; }
+  if (a.l55Typhoid && /^• (?:mary|typhoid mary|bloody mary|~|bloody ~) — /.test(t)) return true;
+  // Living Laser
+  if (/^whenever ~ attacks, for each card you've discarded this turn, create a token that's a copy of ~, except the token isn't legendary\. the tokens enter tapped and attacking\. exile the tokens at the beginning of the next end step$/.test(t))
+    return x26Trig(a, { ev: 'attack', who: 'you', run: (x, info) => { if (info.c !== x) return; const n = l55Disc(x.ctl); if (!n) return; const to = info.def != null ? info.def : x.atk; let k = 0; for (let i = 0; i < n; i++) { const made = l23Copy(x.ctl, x, { nonleg: true }, { tapped: true }); for (const tk of made) { (G.fxAddAtk ||= []).push({ id: tk.id, to }); (G.l55EndGone ||= []).push({ id: tk.id, t: l55T(), how: 'exile' }); k++; } } if (k) log(`${cn(x)} crea ${k} copia${k > 1 ? 's' : ''} que ${k > 1 ? 'entran' : 'entra'} atacando.`); } });
+  // Klaw: playing a card from exile
+  if (/^whenever you play a card from exile, ~ gains indestructible until end of turn$/.test(t)) return l31Flag(a, 'l55Klaw', true);
+  // Endless Ranks of HYDRA (from the graveyard)
+  if (/^whenever your commander enters or attacks, you may pay \{1\}\{b\}\. if you do, return (?:this card|~) from your graveyard to your hand$/.test(t)) return l31Flag(a, 'l55RanksGy', true);
+  // spells
+  if (/^look at the top card of each player's library, then exile those cards face down\. you may play them without paying their mana costs for as long as they remain exiled$/.test(t)) { a.l55Spell = 'l55Extract'; return true; }
+  if (/^for each opponent, you create a 2\/1 black villain creature token with menace$/.test(t)) { a.l55Spell = 'l55Ranks'; return true; }
+  return false;
+}
+{ const _el55 = eoeLine; eoeLine = function (a, l, PE) { try { if (l55Line(a, l)) return true; } catch (e) { console.error('l55Line', l, e); } return _el55.apply(this, arguments); }; }
+
+/* ---------- effects the sentence parser did not know ---------- */
+{ const _s55 = l31Sent2; l31Sent2 = function (t, first) {
+  if (/^target villain you control gains menace until end of turn\. it connives$/.test(t)) return [{ k: 'l55DoomCombat' }];
+  if (/^you may draw a card for each other creature you control that shares a creature type with (?:it|~)\. if you do, discard a card$/.test(t)) return [{ k: 'l55Titan' }];
+  if (/^exile cards from the top of your library until you exile a nonland card\. put two time counters on that card\. if it doesn't have suspend, it gains suspend$/.test(t)) return [{ k: 'l55KangPrime' }];
+  if (/^create a tapped and attacking token that's a copy of another target villain you control, except it isn't legendary and it's an illusion in addition to its other types\. sacrifice that token at the beginning of the next end step$/.test(t)) return [{ k: 'l55LokiCopy' }];
+  if (/^you may cast target instant or sorcery card with mana value less than or equal to (?:his|its|~'s) power from your graveyard\. if that spell would be put into your graveyard, exile it instead\. if you cast a spell this way, put a \+1\/\+1 counter on ~$/.test(t)) return [{ k: 'l55Zemo' }];
+  if (/^gain control of target noncreature, nonland permanent that player controls until the end of your next turn\. it gains "(?:~|this permanent) can't be sacrificed" until the end of your next turn$/.test(t)) return [{ k: 'l55Stilt' }];
+  if (/^exile target nonland card from your graveyard with two time counters on it\. if it doesn't have suspend, it gains suspend$/.test(t)) return [{ k: 'l55TimePlat' }];
+  if (/^look at the top card of that player's library, then exile it face down\. you may play it for as long as it remains exiled\. mana of any type can be spent to cast a spell this way$/.test(t)) return [{ k: 'l55KlawHit' }];
+  return _s55.apply(this, arguments);
+}; }
+
+// the cards that the engine read, but wrongly (checked once per card)
+{ const _ab55 = abOf; abOf = function (d) {
+  const a = _ab55.apply(this, arguments);
+  try {
+    if (a && d && a !== EMPTY_AB) {
+      if (a.l55Spell && !(a.spell || []).some(o => o.k === a.l55Spell)) a.spell = [{ k: a.l55Spell }];
+      if (!a.l55Chk) {
+        a.l55Chk = true; const o = (d.oracle_text || '').toLowerCase();
+        if (/that player faces a villainous choice — they sacrifice a nontoken creature of their choice, or they lose 2 life and you draw two cards/.test(o)) a.combatDmg = [{ k: 'l55Damocles' }];
+        if (/whenever killmonger attacks, he gets \+1\/\+0 until end of turn for each artifact defending player controls/.test(o)) a.attack = [{ k: 'l55KillPump' }];
+        if (/whenever killmonger deals combat damage to a player, that player sacrifices an artifact of their choice and you create a treasure token/.test(o)) a.combatDmg = [{ k: 'l55KillSac' }, { k: 'treasure', n: 1 }];
+        if (a.saga && /i, ii — for each opponent, tap up to one target creature that player controls\. goad those creatures/.test(o)) { a.saga.ch[1] = [{ k: 'l55KangGoad' }]; a.saga.ch[2] = [{ k: 'l55KangGoad' }]; a.saga.ch[3] = [{ k: 'l55KangIII' }]; }
+        if (a.saga && /i — for each opponent, destroy up to one target nonartifact creature that player controls\.\nii — for each opponent, you create a 2\/2 colorless robot villain artifact creature token/.test(o)) { a.saga.ch[1] = [{ k: 'l55AoU1' }]; a.saga.ch[2] = [{ k: 'l55AoU2' }]; }
+        if (/when loki's scepter enters, gain control of target creature until end of turn\. untap that creature\. until end of turn, it becomes a villain in addition to its other types and gains haste/.test(o)) a.etb = [{ k: 'l55Scepter' }];
+        if (/each creature that convoked this spell connives/.test(o) && a.spell && !a.spell.some(x => x.k === 'l55ConvConnive')) a.spell = [...a.spell, { k: 'l55ConvConnive' }];
+      }
+    }
+  } catch (e) { console.error(e); }
+  return a;
+}; }
+
+/* ---------- ops ---------- */
+EOE_TGT.l55DoomCombat = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && isCreature(c) && l55Villain(c)); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => isCreature(c) && l55Villain(c)), c => P(c) + (c.sick ? -3 : 0)) };
+l31Op('l55DoomCombat', 'Un Villano tuyo gana amenaza hasta el final del turno y conspira', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; t.tkw = t.tkw || []; t.tkw.push('menace'); log(`${cn(t)} gana amenaza hasta el final del turno.`); XOPS.x26ConniveT(op, ctx, t); });
+l31Op('l55ContExile', 'Puedes exiliar la carta descartada y jugarla este turno', function (op, ctx) { l55ContDo(ctx.seat, G.cards[op.id], l55Src(ctx)); }, async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'gy') return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿exiliar ${D(c).name} para poder jugarla este turno?`, ''))) l55ContDo(pr.ctx.seat, c, l55Src(pr.ctx)); });
+function l55ContDo(s, c, src) { if (!c || c.zone !== 'gy') return; moveCard(c, 'exile'); fxImpulseGroup(s, [c.id], { left: 0, src: src ? D(src).name : '' }); log(`${pn(s)} exilia ${cn(c)} y puede jugarla este turno.`); }
+l31Op('l55ConvExile', 'Puedes exiliar la carta descartada con Currency Converter', function (op, ctx) { l55ConvDo(G.cards[op.id], op.by); }, async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'gy') return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿exiliar ${D(c).name} con Currency Converter?`, 'Luego puedes sacarla para crear una ficha.'))) l55ConvDo(c, op.by); });
+function l55ConvDo(c, by) { if (!c || c.zone !== 'gy') return; moveCard(c, 'exile'); c.l55ConvBy = by; log(`${cn(c)} queda exiliada con Currency Converter.`); }
+const l55ConvList = src => Object.values(G.cards).filter(c => c && c.zone === 'exile' && src && c.l55ConvBy === src.id);
+function l55ConvOutDo(s, c) { if (!c || c.zone !== 'exile') return; const land = isLand(c); c.l55ConvBy = null; moveCard(c, 'gy'); if (land) { l55Treasure(s); log(`${cn(c)} va al cementerio; ${pn(s)} crea un Tesoro.`); } else { l55Tok(s, L55_ROGUE); log(`${cn(c)} va al cementerio; ${pn(s)} crea un Pícaro 2/2.`); } }
+l31Op('l55ConvOut', 'Pon en el cementerio una carta exiliada con este artefacto: Tesoro si es tierra, Pícaro 2/2 si no', function (op, ctx) { const l = l55ConvList(l55Src(ctx)); l55ConvOutDo(ctx.seat, l.find(c => !isLand(c)) || l[0]); },
+  async function (op, pr) { const l = l55ConvList(l55Src(pr.ctx)); if (!l.length) { toast('No hay cartas exiliadas con este artefacto.'); return; } const c = l.length === 1 ? l[0] : __R(ME, G, await pickFromList(l, `${pr.title}: elige la carta exiliada`)); l55ConvOutDo(pr.ctx.seat, c || l[0]); });
+l31Op('l55IconFlash', 'El próximo hechizo del tipo elegido que lances este turno puede lanzarse como si tuviera destello', function (op, ctx) { const src = l55Src(ctx); if (!src || !src.chosenType) return; G.p[ctx.seat].l55Flash = { t: l55T(), type: src.chosenType }; log(`${pn(ctx.seat)} puede lanzar su próximo hechizo de ${src.chosenType} con destello este turno.`); });
+{ const _ff55 = fxFlash; fxFlash = function (x) { try { if (G && x && G.p[x.owner]) { const f = G.p[x.owner].l55Flash; if (f && f.t === l55T() && (creTypes(D(x)).includes(f.type) || abOf(D(x)).changeling)) return true; } } catch (e) { console.error(e); } return _ff55.apply(this, arguments); }; }
+async function l55TitanRun(ctx, pr) {
+  const s = ctx.seat, src = l55Src(ctx); if (!src) return;
+  const mine = new Set([...creTypes(D(src)), ...(src.chosenType ? [src.chosenType] : [])]);
+  const n = permsOf(s).filter(c => c !== src && isCreature(c) && (abOf(D(c)).changeling || creTypes(D(c)).some(t => mine.has(t)) || (c.chosenType && mine.has(c.chosenType)))).length;
+  if (!n) return;
+  if (pr && !__R(ME, G, await askYesNo(`${pr.title}: ¿robar ${n} carta${n > 1 ? 's' : ''} y luego descartar una?`, ''))) return;
+  drawCards(s, n); log(`${pn(s)} roba ${n} carta${n > 1 ? 's' : ''} (${cn(src)}).`);
+  const hand = l41Hand(s); if (!hand.length) return;
+  const d = pr ? (__R(ME, G, await pickFromList(hand, `${pr.title}: elige la carta que descartas`)) || hand[0]) : worstInHand(s);
+  if (d) { moveCard(d, 'gy'); log(`${pn(s)} descarta ${cn(d)}.`); }
+}
+l31Op('l55Titan', 'Puedes robar una carta por cada otra criatura tuya que comparta tipo; si lo haces, descarta una', function (op, ctx) { return l55TitanRun(ctx, null); }, async function (op, pr) { return l55TitanRun(pr.ctx, pr); });
+l31Op('l55KangPrime', 'Exilia hasta una carta que no sea tierra; queda suspendida con dos contadores de tiempo', function (op, ctx) { const s = ctx.seat; const r = fxReveal(s, x => !isLand(x)); for (const c of r.seen) if (c !== r.hit) c.fxTmp = false; if (r.seen.length > (r.hit ? 1 : 0)) log(`${pn(s)} exilia ${r.seen.filter(c => c !== r.hit).map(cn).join(', ')}.`); if (!r.hit) return; moveCard(r.hit, 'exile'); l55Suspend(r.hit, 2); });
+async function l55TimePlatRun(ctx, pr) {
+  const s = ctx.seat; const l = G.p[s].gy.map(id => G.cards[id]).filter(c => c && !isLand(c)); if (!l.length) return;
+  const c = pr ? (__R(ME, G, await pickFromList(l, `${pr.title}: elige una carta que no sea tierra de tu cementerio para suspender`)) || l[0]) : bestBy(l, x => value(x) + (D(x).cmc || 0));
+  if (!c || c.zone !== 'gy') return; moveCard(c, 'exile'); l55Suspend(c, 2);
+}
+l31Op('l55TimePlat', 'Exilia una carta que no sea tierra de tu cementerio con dos contadores de tiempo (suspender)', function (op, ctx) { return l55TimePlatRun(ctx, null); }, async function (op, pr) { return l55TimePlatRun(pr.ctx, pr); });
+// Loki, the Deceiver
+EOE_TGT.l55LokiCopy = { valid: (op, ctx, x) => { const c = x && x.card, src = l55Src(ctx); return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && isCreature(c) && l55Villain(c) && (!src || c.id !== src.id)); }, target: (op, ctx) => { const src = l55Src(ctx); return bestBy(permsOf(ctx.seat).filter(c => isCreature(c) && l55Villain(c) && (!src || c.id !== src.id)), c => P(c) + value(c) * 0.2) || null; } };
+l31Op('l55LokiCopy', 'Crea una copia girada y atacando de otro Villano tuyo (no legendaria, Ilusión); se sacrifica en el próximo paso final', function (op, ctx, t) {
+  const s = ctx.seat, src = l55Src(ctx); if (!t || t.zone !== 'bf') return;
+  const to = ctx.def != null ? ctx.def : (G.fxAtkDef != null ? G.fxAtkDef : (src && src.atk != null ? src.atk : null)); if (to == null) return;
+  const made = l23Copy(s, t, { nonleg: true, subs: ['Illusion'] }, { tapped: true });
+  for (const tk of made) { (G.fxAddAtk ||= []).push({ id: tk.id, to }); (G.l55EndGone ||= []).push({ id: tk.id, t: l55T(), how: 'sac' }); }
+  if (made.length) log(`${pn(s)} crea una copia de ${cn(t)} que entra atacando; se sacrificará en el próximo paso final.`);
+});
+// Helmut Zemo: cast from the graveyard paying its cost, exiled afterwards
+async function l55ZemoRun(ctx, pr) {
+  const s = ctx.seat, src = l55Src(ctx); if (!src) return; const pw = P(src);
+  const l = G.p[s].gy.map(id => G.cards[id]).filter(c => c && /\b(instant|sorcery)\b/i.test(D(c).type_line || '') && (D(c).cmc || 0) <= pw);
+  if (!l.length) return;
+  if (!pr) { const c = bestBy(l.filter(c => spellScore(s, c, 'main') > 0 && solve(s, fullCost(c, s))), c => spellScore(s, c, 'main')); if (c) (G.pcast ||= []).push({ s, id: c.id, l55Pay: true, src: src.id }); return; }
+  const c = __R(ME, G, await pickFromList(l, `${pr.title}: puedes lanzar un instantáneo o conjuro de tu cementerio (valor de maná ${pw} o menos; Cancelar = no)`)); if (!c) return;
+  c.l55Exile = true; const z0 = c.zone; __R(ME, G, await castSpell(ME, c, {}));
+  if (c.zone !== z0 && src.zone === 'bf') { addCounters(src, 1, 'p1', true); log(`${cn(src)} recibe un contador +1/+1.`); } else c.l55Exile = false;
+}
+l31Op('l55Zemo', 'Puedes lanzar un instantáneo o conjuro de tu cementerio con valor de maná hasta su fuerza; se exilia después', function (op, ctx) { return l55ZemoRun(ctx, null); }, async function (op, pr) { return l55ZemoRun(pr.ctx, pr); });
+{ const _fp55 = flushPendingCasts; flushPendingCasts = async function () {
+  if (G && G.pcast && G.pcast.some(e => e.l55Pay)) {
+    const mine = G.pcast.filter(e => e.l55Pay); G.pcast = G.pcast.filter(e => !e.l55Pay);
+    for (const e of mine) { const c = G.cards[e.id], src = G.cards[e.src]; if (!c || c.zone !== 'gy' || !alive(e.s) || !solve(e.s, fullCost(c, e.s))) continue; c.l55Exile = true; log(`${pn(e.s)} lanza ${cn(c)} desde su cementerio (${src ? cn(src) : ''}).`); __R(ME, G, await castSpell(e.s, c, {})); if (c.zone !== 'gy') { if (src && src.zone === 'bf') addCounters(src, 1, 'p1', true); } else c.l55Exile = false; }
+  }
+  return _fp55.apply(this, arguments);
+}; }
+{ const _pz55 = putZone; putZone = function (c, zone, pos) { if (c && c.l55Exile && zone === 'gy') { c.l55Exile = false; zone = 'exile'; } return _pz55.call(this, c, zone, pos); }; }
+// Stilt-Man: control until the end of your next turn, and it can't be sacrificed
+async function l55StiltRun(op, ctx, pr) {
+  const s = ctx.seat, o = ctx.that; if (o == null || !alive(o)) return;
+  const l = permsOf(o).filter(c => !isCreature(c) && !isLand(c) && !l27Hexp(c, s)); if (!l.length) return;
+  const c = pr ? (__R(ME, G, await pickFromList(l, `${pr.title}: elige un permanente que no sea criatura ni tierra de ${G.p[o].name}`)) || l[0]) : bestBy(l, x => value(x));
+  if (!c || c.zone !== 'bf') return;
+  c.l55Back = c.l55Back != null ? c.l55Back : c.ctl; c.ctl = s; c.l55CtlT = l55T(); c.l55CtlBy = s; c.l55NoSac = true;
+  log(`${pn(s)} gana el control de ${cn(c)} hasta el final de su próximo turno; no se puede sacrificar.`, 'bad'); recomputeMods(); render();
+}
+l31Op('l55Stilt', 'Gana el control de un permanente que no sea criatura ni tierra de ese jugador hasta el final de tu próximo turno', function (op, ctx) { return l55StiltRun(op, ctx, null); }, async function (op, pr) { return l55StiltRun(op, pr.ctx, pr); });
+{ const _sc55 = sacrifice; sacrifice = function (c) { if (c && c.zone === 'bf' && c.l55NoSac) { log(`${cn(c)} no se puede sacrificar.`); return; } return _sc55.apply(this, arguments); }; }
+{ const _rp55 = resetPerm; resetPerm = function (c) { const r = _rp55.apply(this, arguments); if (c) { c.l55Back = null; c.l55CtlT = null; c.l55NoSac = false; c.l55KangDraw = null; c.l55UnblT = null; } return r; }; }
+// Klaw
+l31Op('l55KlawHit', 'Exilia boca abajo la carta de arriba de ese jugador; puedes jugarla mientras siga exiliada, con maná de cualquier tipo', function (op, ctx) { const s = ctx.seat, o = ctx.that; if (o == null || !G.p[o].lib.length) return; const c = G.cards[G.p[o].lib[0]]; moveCard(c, 'exile'); fxImpulseGroup(s, [c.id], { left: 9999, anyMana: true, src: 'Klaw' }); log(`${pn(s)} exilia boca abajo la carta de arriba de ${pn(o)} y podrá jugarla.`); });
+// Batroc: up to X targets
+async function l55BatrocRun(op, ctx, pr) {
+  const s = ctx.seat, src = l55Src(ctx); if (!src || src.zone !== 'bf') return; const n = P(src); if (n <= 0) return; const got = [];
+  for (let i = 0; i < op.n; i++) {
+    if (!pr) { const t = fxBestFoeTarget(s, n); if (!t || got.some(g => (g.pl != null ? g.pl === t.pl : g === t))) break; got.push(t); continue; }
+    const opts = [...oppsOf(s).filter(alive).map(o => ({ pl: o, label: `${G.p[o].name} (jugador)` })), ...permsAll().filter(c => (isCreature(c) || isPW(c)) && (c.ctl === s || !l27Hexp(c, s))).map(c => ({ c, label: `${D(c).name} (${G.p[c.ctl].name})` }))].filter(x => !got.some(g => (x.pl != null ? g.pl === x.pl : g === x.c)));
+    if (!opts.length) break;
+    const k = __R(ME, G, await askChoice(`${pr.title}: objetivo ${i + 1} de hasta ${op.n} (${n} de daño)`, [...opts.map(x => x.label), 'Ninguno más']));
+    if (k == null || k >= opts.length) break; got.push(opts[k].pl != null ? { pl: opts[k].pl } : opts[k].c);
+  }
+  for (const t of got) fxDmgTo(src, s, n, t); sba();
+}
+l31Op('l55Batroc', 'Hace tanto daño como su fuerza a cada uno de hasta X objetivos', function (op, ctx) { return l55BatrocRun(op, ctx, null); }, async function (op, pr) { return l55BatrocRun(op, pr.ctx, pr); });
+// Typhoid Mary
+const L55_MARY = ['Mary: crear un Tesoro', 'Typhoid Mary: robar una carta', 'Bloody Mary: cada oponente pierde 2 vidas y tú ganas 2'];
+function l55MaryDo(s, k) { if (k === 0) l55Treasure(s); else if (k === 1) drawCards(s, 1); else { for (const o of oppsOf(s).filter(alive)) loseLife(o, 2); gainLife(s, 2); } log(`Typhoid Mary: ${L55_MARY[k]}.`); sba(); }
+l31Op('l55Typhoid', 'Elige un modo al azar (o tú eliges si descartaste una carta este turno)', function (op, ctx) { const s = ctx.seat; const k = l55Disc(s) ? (oppsOf(s).filter(alive).some(o => G.p[o].life <= 2 * oppsOf(s).length) ? 2 : (l41Hand(s).length < 2 ? 1 : 2)) : Math.floor(Math.random() * 3); l55MaryDo(s, k); },
+  async function (op, pr) { const s = pr.ctx.seat; let k; if (l55Disc(s)) k = __R(ME, G, await askChoice(`${pr.title}: elige un modo (descartaste una carta este turno)`, L55_MARY)); else { k = Math.floor(Math.random() * 3); log('Typhoid Mary elige al azar.'); } l55MaryDo(s, k == null ? 0 : k); });
+// Glorious Purpose: the sixth plan counter
+function l55Purpose(x) {
+  const s = x.ctl; sacrifice(x); if (x.zone === 'bf') return;
+  const top = []; for (let i = 0; i < 4 && G.p[s].lib.length; i++) { const c = G.cards[G.p[s].lib[0]]; moveCard(c, 'exile'); top.push(c); }
+  log(`${cn(x)} se sacrifica: ${pn(s)} exilia ${top.map(cn).join(', ')}.`);
+  l55Ask(s, 'l55PurposeCast', { ids: top.map(c => c.id) }, 'Glorious Purpose');
+}
+l31Op('l55PurposeCast', 'Lanza gratis los hechizos que quieras de entre ellas; el resto a tu mano', function (op, ctx) { const s = ctx.seat; for (const id of op.ids) { const c = G.cards[id]; if (!c || c.zone !== 'exile') continue; if (!isLand(c) && spellScore(s, c, 'main') > 0) (G.pcast ||= []).push({ s, id }); else moveCard(c, 'hand'); } },
+  async function (op, pr) { const s = pr.ctx.seat; for (const id of op.ids) { const c = G.cards[id]; if (!c || c.zone !== 'exile') continue; if (!isLand(c) && __R(ME, G, await askYesNo(`${pr.title}: ¿lanzar ${D(c).name} sin pagar su coste? (si no, va a tu mano)`, D(c).type_line || ''))) { __R(ME, G, await castSpell(ME, c, { free: true })); if (c.zone === 'exile') moveCard(c, 'hand'); } else moveCard(c, 'hand'); } });
+l31Op('l55UltronPay', 'Puedes pagar {1} para crear un Robot Villano 2/2', function (op, ctx) { const s = ctx.seat; const sol = solve(s, { generic: 1, pips: [] }); if (sol) { pay(s, sol); l55Tok(s, L55_ROBOT); log(`${pn(s)} paga {1} y crea un Robot Villano 2/2.`); } },
+  async function (op, pr) { const s = pr.ctx.seat; const sol = solve(s, { generic: 1, pips: [] }); if (!sol) return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿pagar {1} para crear un Robot Villano 2/2?`, ''))) { pay(s, solve(s, { generic: 1, pips: [] }) || sol); l55Tok(s, L55_ROBOT); log(`${pn(s)} paga {1} y crea un Robot Villano 2/2.`); } });
+// Extract Power
+l31Op('l55Extract', 'Exilia boca abajo la carta de arriba de cada biblioteca; puedes jugarlas gratis mientras sigan exiliadas', function (op, ctx) { const s = ctx.seat; const ids = []; for (const o of aliveSeats()) { const id = G.p[o].lib[0]; if (id == null) continue; moveCard(G.cards[id], 'exile'); ids.push(id); } if (ids.length) { fxImpulseGroup(s, ids, { left: 9999, free: true, src: 'Extract Power' }); log(`${pn(s)} exilia boca abajo ${ids.length} carta${ids.length > 1 ? 's' : ''} y puede jugarlas gratis.`); } });
+// Endless Ranks of HYDRA
+l31Op('l55Ranks', 'Por cada oponente, creas un Villano 2/1 negro con amenaza', function (op, ctx) { const s = ctx.seat; const n = l55Tok(s, L55_HYDRA, oppsOf(s).filter(alive).length); log(`${pn(s)} crea ${n} Villano${n === 1 ? '' : 's'} 2/1 con amenaza.`); });
+function l55RanksDo(s, c) { if (!c || c.zone !== 'gy') return; const sol = solve(s, { generic: 1, pips: [['B']] }); if (!sol) return; pay(s, sol); moveCard(c, 'hand'); log(`${pn(s)} paga {1}{B} y devuelve ${cn(c)} a su mano.`); }
+l31Op('l55RanksRet', 'Puedes pagar {1}{B} para devolver Endless Ranks of HYDRA a tu mano', function (op, ctx) { l55RanksDo(ctx.seat, G.cards[op.id]); },
+  async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'gy' || !solve(pr.ctx.seat, { generic: 1, pips: [['B']] })) return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿pagar {1}{B} para devolver ${D(c).name} de tu cementerio a tu mano?`, ''))) l55RanksDo(pr.ctx.seat, c); });
+// Molecule Man: miracle {0}
+l31Op('l55Miracle', 'Milagro {0}: puedes lanzarla sin pagar su coste', function (op, ctx) { const c = G.cards[op.id]; if (c && c.zone === 'hand' && spellScore(ctx.seat, c, 'main') > 0) (G.pcast ||= []).push({ s: ctx.seat, id: c.id, hand: true }); },
+  async function (op, pr) { const c = G.cards[op.id]; if (!c || c.zone !== 'hand') return; if (__R(ME, G, await askYesNo(`${pr.title}: ¿lanzar ${D(c).name} por su coste de milagro {0}?`, 'Es la primera carta que robas este turno.'))) { log(`Lanzas ${cn(c)} por milagro {0}.`); __R(ME, G, await castSpell(ME, c, { free: true })); } });
+{ const _dc55 = drawCards; drawCards = function (s, n = 1, silent) {
+  const before = G && G.p[s] ? G.p[s].hand.slice() : null; const first = G && G.p[s] && G.p[s].l55DrawT !== l55T();
+  const r = _dc55.apply(this, arguments);
+  l55Ok(() => {
+    if (!before || !first || !G.turnsTaken) return; const got = G.p[s].hand.filter(id => !before.includes(id)); if (!got.length) return;
+    G.p[s].l55DrawT = l55T();
+    const c = G.cards[got[0]]; if (!c || isLand(c) || !permsOf(s).some(x => AB(x).l55Miracle)) return;
+    log(`${pn(s)} roba ${cn(c)} como primera carta del turno: puede lanzarla por milagro {0} (Molecule Man).`);
+    l55Ask(s, 'l55Miracle', { id: c.id }, 'Molecule Man');
+  });
+  return r;
+}; }
+// Damocles Base: villainous choice
+function l55DamoclesDo(o, by, sac) {
+  const l = permsOf(o).filter(c => isCreature(c) && !c.token);
+  if (sac && l.length) { const c = sac === true ? bestBy(l, x => -value(x)) : sac; sacrifice(c); log(`${pn(o)} elige sacrificar ${cn(c)}.`, 'bad'); }
+  else { loseLife(o, 2); drawCards(by, 2); log(`${pn(o)} pierde 2 vidas y ${pn(by)} roba dos cartas.`, 'bad'); }
+  sba();
+}
+l31Op('l55Damocles', 'Ese jugador elige: sacrificar una criatura que no sea ficha, o perder 2 vidas y que robes dos', function (op, ctx) { const o = ctx.that; if (o == null || !alive(o)) return; l55Ask(o, 'l55DamoclesChoice', { by: ctx.seat }, 'Damocles Base: elección villana'); });
+l31Op('l55DamoclesChoice', 'Elección villana', function (op, ctx) { const o = ctx.seat; const l = permsOf(o).filter(c => isCreature(c) && !c.token); const cheap = bestBy(l, x => -value(x)); l55DamoclesDo(o, op.by, !!(cheap && value(cheap) < 4)); },
+  async function (op, pr) { const o = pr.ctx.seat; const l = permsOf(o).filter(c => isCreature(c) && !c.token); const k = __R(ME, G, await askChoice(`${pr.title}: elige`, [l.length ? 'Sacrificar una criatura que no sea ficha' : 'Sacrificar una criatura (no tienes ninguna)', `Perder 2 vidas y que ${G.p[op.by].name} robe dos cartas`]));
+    if (k === 0 && l.length) { const c = l.length === 1 ? l[0] : (__R(ME, G, await pickFromList(l, `${pr.title}: elige la criatura que sacrificas`)) || l[0]); l55DamoclesDo(o, op.by, c); } else l55DamoclesDo(o, op.by, false); });
+// Killmonger
+l31Op('l55KillPump', '+1/+0 hasta el final del turno por cada artefacto del jugador defensor', function (op, ctx) { const src = l55Src(ctx); if (!src || src.zone !== 'bf') return; const d = ctx.def != null ? ctx.def : (src.atk != null ? (G.cards[src.atk] ? G.cards[src.atk].ctl : src.atk) : null); if (d == null || !G.p[d]) return; const n = permsOf(d).filter(c => isType(c, 'artifact')).length; if (!n) return; src.tp += n; log(`${cn(src)} obtiene +${n}/+0.`); });
+l31Op('l55KillSac', 'Ese jugador sacrifica un artefacto', function (op, ctx) { const o = ctx.that; if (o == null || !alive(o) || !permsOf(o).some(c => isType(c, 'artifact'))) return; l55Ask(o, 'l55SacArt', {}, 'Killmonger: sacrifica un artefacto'); });
+l31Op('l55SacArt', 'Sacrifica un artefacto', function (op, ctx) { const c = bestBy(permsOf(ctx.seat).filter(x => isType(x, 'artifact')), x => -value(x) + (x.token ? 2 : 0)); if (c) { sacrifice(c); log(`${pn(ctx.seat)} sacrifica ${cn(c)}.`); } },
+  async function (op, pr) { const l = permsOf(pr.ctx.seat).filter(x => isType(x, 'artifact')); if (!l.length) return; const c = l.length === 1 ? l[0] : (__R(ME, G, await pickFromList(l, `${pr.title}`)) || l[0]); sacrifice(c); log(`${pn(pr.ctx.seat)} sacrifica ${cn(c)}.`); });
+// Kang Dynasty
+async function l55KangGoadRun(ctx, pr) {
+  const s = ctx.seat; const got = [];
+  for (const o of oppsOf(s).filter(alive)) { const l = permsOf(o).filter(c => isCreature(c) && !l27Hexp(c, s)); if (!l.length) continue; const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige hasta una criatura de ${G.p[o].name} (Cancelar = ninguna)`)) : bestBy(l, x => P(x) + (x.tapped ? -2 : 0)); if (c) got.push(c); }
+  for (const c of got) { c.tapped = true; c.goad = { by: s }; c.l55KangDraw = { by: s, t: l55T() }; }
+  if (got.length) log(`${pn(s)} gira y provoca a ${got.map(cn).join(', ')}; robará una carta cada vez que hagan daño de combate a un jugador hasta su próximo turno.`);
+}
+l31Op('l55KangGoad', 'Por cada oponente, gira y provoca hasta una criatura suya; robas cuando hagan daño de combate a un jugador', function (op, ctx) { return l55KangGoadRun(ctx, null); }, async function (op, pr) { return l55KangGoadRun(pr.ctx, pr); });
+EOE_TGT.l55KangIII = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && c.ctl === ctx.seat && isCreature(c)); }, target: (op, ctx) => bestBy(permsOf(ctx.seat).filter(c => isCreature(c)), c => P(c) + (c.sick ? -5 : 0) + (c.tapped ? -5 : 0)) };
+l31Op('l55KangIII', 'Una criatura tuya obtiene +1/+1 por cada carta en tu mano y no puede ser bloqueada este turno', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; const n = G.p[ctx.seat].hand.length; t.tp += n; t.tt += n; t.l55UnblT = l55T(); log(`${cn(t)} obtiene +${n}/+${n} y no puede ser bloqueada este turno.`); });
+{ const _cb55 = canBlock; canBlock = function (b, a) { if (a && a.l55UnblT === l55T()) return false; return _cb55.apply(this, arguments); }; }
+// Age of Ultron
+async function l55AoU1Run(ctx, pr) {
+  const s = ctx.seat; const got = [];
+  for (const o of oppsOf(s).filter(alive)) { const l = permsOf(o).filter(c => isCreature(c) && !isType(c, 'artifact') && !l27Hexp(c, s)); if (!l.length) continue; const c = pr ? __R(ME, G, await pickFromList(l, `${pr.title}: elige hasta una criatura que no sea artefacto de ${G.p[o].name} (Cancelar = ninguna)`)) : bestBy(l, x => value(x)); if (c) got.push(c); }
+  for (const c of got) destroy(c); if (got.length) log(`Se destruye${got.length > 1 ? 'n' : ''} ${got.map(cn).join(', ')}.`, 'bad'); sba();
+}
+l31Op('l55AoU1', 'Por cada oponente, destruye hasta una criatura suya que no sea artefacto', function (op, ctx) { return l55AoU1Run(ctx, null); }, async function (op, pr) { return l55AoU1Run(pr.ctx, pr); });
+l31Op('l55AoU2', 'Por cada oponente, creas un Robot Villano 2/2 artefacto', function (op, ctx) { const s = ctx.seat; const n = l55Tok(s, L55_ROBOT, oppsOf(s).filter(alive).length); log(`${pn(s)} crea ${n} Robot${n === 1 ? '' : 's'} Villano 2/2.`); });
+// Loki's Scepter
+EOE_TGT.l55Scepter = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && (c.ctl === ctx.seat || !l27Hexp(c, ctx.seat))); }, target: (op, ctx) => bestBy(permsAll().filter(c => isCreature(c) && c.ctl !== ctx.seat && !l27Hexp(c, ctx.seat)), c => P(c) * 1.5 + value(c)) || bestBy(permsOf(ctx.seat).filter(isCreature), c => P(c)) };
+l31Op('l55Scepter', 'Gana el control de una criatura hasta el final del turno; se endereza, es también Villano y gana prisa', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; fxThreaten(ctx.seat, t); if (!isType(t, 'Villain')) { t.addTypes = [...(t.addTypes || []), 'Villain']; (t.l31Ty ||= []).push(['Villain', l55T()]); } recomputeMods(); });
+// Lethal Scheme: each creature that convoked it connives
+l31Op('l55ConvConnive', 'Cada criatura que la convocó conspira', function (op, ctx) { const s = ctx.seat; for (const id of G.p[s].l35PayConv || []) { const c = G.cards[id]; if (c && c.zone === 'bf' && isCreature(c)) XOPS.fxConnive({}, { seat: c.ctl, src: c }); } G.p[s].l35PayConv = null; });
+
+/* ---------- events ---------- */
+{ const _fe55 = fxEv; fxEv = function (ev, info) {
+  // Lady Loki: count the instants, sorceries and Villain spells of each turn
+  l55Ok(() => { if (G && ev === 'cast' && info && info.c && info.s != null) { const p = G.p[info.s]; const d = D(info.c); if (/\b(instant|sorcery)\b/i.test(d.type_line || '') || l55Villain(info.c)) { if (!p.l55Isv || p.l55Isv.t !== l55T()) p.l55Isv = { t: l55T(), n: 0 }; p.l55Isv.n++; if (p.l55Isv.n === 1 && permsOf(info.s).some(x => AB(x).l55LadyLoki)) info.c.l55Lady = true; } } });
+  // Klaw: a card played from exile; Progenitor's Icon: the flash is used
+  l55Ok(() => { if (G && ev === 'cast' && info && info.c && info.s != null) { if (info.c.zone === 'exile') for (const k of permsOf(info.s).filter(x => AB(x).l55Klaw)) { k.tkw = k.tkw || []; k.tkw.push('indestructible'); log(`${cn(k)} gana indestructible hasta el final del turno.`); } const f = G.p[info.s].l55Flash; if (f && f.t === l55T() && (creTypes(D(info.c)).includes(f.type) || abOf(D(info.c)).changeling)) G.p[info.s].l55Flash = null; } });
+  const r = _fe55.apply(this, arguments);
+  l55Ok(() => {
+    if (!G || !info) return;
+    // Titania: melee for the other attackers
+    if (ev === 'attack' && info.c && info.c.zone === 'bf' && permsOf(info.c.ctl).some(x => AB(x).l55MeleeAll && x !== info.c) && !AB(info.c).attack.some(o => o.k === 'l29Melee')) runOpsAI([{ k: 'l29Melee' }], { seat: info.c.ctl, src: info.c });
+    // Endless Ranks of HYDRA: your commander enters or attacks
+    if ((ev === 'enter' || ev === 'attack') && info.c && info.c.isCmd && info.c.zone === 'bf') { const s = info.c.ctl; for (const id of G.p[s].gy.slice()) { const g = G.cards[id]; if (g && g.zone === 'gy' && abOf(D(g)).l55RanksGy && solve(s, { generic: 1, pips: [['B']] })) l55Ask(s, 'l55RanksRet', { id: g.id }, D(g).name, g); } }
+    // suspend: a creature cast this way has haste
+    if (ev === 'enter' && info.c && info.c.l55SuspHaste) { info.c.l55SuspHaste = false; info.c.tkwPerm = [...(info.c.tkwPerm || []), 'haste']; recomputeMods(); }
+  });
+  return r;
+}; }
+// Lady Loki: the spell is exiled once it is on the stack, before anybody can answer it
+{ const _rw55 = responseWindow; responseWindow = async function (s, c) {
+  if (c && c.l55Lady && c.zone === 'stack') {
+    c.l55Lady = false; const lady = permsOf(s).find(x => AB(x).l55LadyLoki);
+    if (lady) {
+      moveCard(c, 'exile'); log(`${cn(lady)} exilia ${cn(c)}.`, 'bad');
+      const r = fxReveal(s, x => !isLand(x)); for (const x of r.seen) if (x !== r.hit) x.fxTmp = false;
+      if (r.hit) {
+        moveCard(r.hit, 'exile'); const n = Math.abs((D(c).cmc || 0) - (D(r.hit).cmc || 0));
+        log(`${pn(s)} exilia ${r.seen.map(cn).join(', ')}.`);
+        if (n) { for (const o of oppsOf(s).filter(alive)) damagePlayer(o, n, lady); log(`${cn(lady)} hace ${n} de daño a cada oponente.`, 'bad'); sba(); }
+        l55Ask(s, 'l48FreeCast', { id: r.hit.id }, D(lady).name, lady);
+      }
+      render(); return null;
+    }
+  }
+  return _rw55.apply(this, arguments);
+}; }
+// combat damage: Puppet Master, Kang Dynasty
+{ const _ch55 = ewCombatHit; ewCombatHit = function (x) {
+  const r = _ch55.apply(this, arguments);
+  l55Ok(() => {
+    if (!x || !x.src || x.pl == null || !(x.n > 0)) return; const c = x.src;
+    if (c.goad) for (const pm of permsAll().filter(y => AB(y).l55Puppet && oppsOf(y.ctl).includes(x.pl))) { const key = `${G.combatId}:${x.pl}`; pm.l55PmKeys = pm.l55PmKeys || {}; if (pm.l55PmKeys[key]) continue; pm.l55PmKeys[key] = true; l55Treasure(pm.ctl); log(`${cn(pm)}: ${pn(pm.ctl)} crea un Tesoro.`); }
+    if (c.l55KangDraw && alive(c.l55KangDraw.by)) { drawCards(c.l55KangDraw.by, 1); log(`${pn(c.l55KangDraw.by)} roba una carta (Kang Dynasty).`); }
+  });
+  return r;
+}; }
+/* ---------- end step: Stilt-Man's control comes back, copies of Loki and Living Laser go ---------- */
+{ const _xe55 = xEndStep; xEndStep = function (s) {
+  const r = _xe55.apply(this, arguments);
+  l55Ok(() => {
+    const due = (G.l55EndGone || []).filter(z => z.t <= l55T()); G.l55EndGone = (G.l55EndGone || []).filter(z => z.t > l55T());
+    for (const z of due) { const c = G.cards[z.id]; if (!c || c.zone !== 'bf') continue; if (z.how === 'sac') sacrifice(c); else moveCard(c, 'exile'); }
+    for (const c of permsAll()) if (c.l55CtlBy === s && c.l55CtlT != null && l55T() > c.l55CtlT) { const back = c.l55Back; c.l55CtlBy = null; c.l55CtlT = null; c.l55NoSac = false; if (back != null && alive(back)) { c.ctl = back; log(`${cn(c)} vuelve al control de ${pn(back)}.`); } c.l55Back = null; }
+    if (due.length) { recomputeMods(); sba(); render(); }
+  });
+  return r;
+}; }
+
+/* ---------- bots: when to cast the new spells ---------- */
+{ const _ss55 = spellScore; spellScore = function (s, c, phase, opsOverride) {
+  const r = _ss55.apply(this, arguments);
+  try { const sp = AB(c).spell || []; const k = sp.length ? sp[0].k : null; if (k === 'l55Extract') return Math.max(r, 7); if (k === 'l55Ranks') return Math.max(r, 3 + oppsOf(s).filter(alive).length); } catch (e) { console.error(e); }
+  return r;
+}; }
 </script>
 
 <script src="/config.js"></script>
