@@ -17,7 +17,7 @@ Actualmente lo alojamos en una **Raspberry Pi 5 con Docker**. Se accede mediante
 - **Guardado de puntos de recuperación** de la partida. No garantiza restaurar cada acción si se produce un apagado inesperado.
 - **Actualizaciones desde GitHub**: el servidor comprueba la rama `main` cada día a las **07:00 (Europe/Madrid)** y despliega los cambios aunque haya una partida activa o usuarios conectados, incluidos los del canal de voz.
 
-> **Estado del proyecto:** la interfaz y el motor funcionan, pero todavía faltan pruebas completas con varios jugadores reales, recuperación ante fallos y endurecimiento de la seguridad. El chat de voz puede necesitar un servidor TURN para algunas redes.
+> **Estado del proyecto:** la interfaz y el motor funcionan. El chat de voz puede necesitar un servidor TURN para algunas redes.
 
 ## 🆕 Últimas novedades — 16 de diciembre de 2026
 
