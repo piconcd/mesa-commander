@@ -52,7 +52,7 @@ Están agrupados por apartados en el selector de mazos (`group`):
 
 | Apartado | Mazos | De quién |
 | --- | --- | --- |
-| `piconcd` | 12 | Picón |
+| `piconcd` | 13 | Picón |
 | `joaquin` | 5 | Joaquín |
 | `miguel` | 12 | Miguel (y cualquier mazo guardado a mano que no sea de otro apartado) |
 | `CDH` | 12 | Añadidos en la tanda 42: Y'shtola, Edgar Markov, The Ur-Dragon, Atraxa, Vivi Ornitier, Krenko, Teval, Sauron, Fire Lord Azula, Kaalia of the Vast, Giada, Pantlaza |
