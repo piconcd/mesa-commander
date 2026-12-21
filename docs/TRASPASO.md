@@ -3,7 +3,7 @@
 Este documento es para cualquier persona (o cualquier Claude, desde cualquier cuenta) que vaya a cambiar esta aplicación.
 Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias. Si algo de aquí contradice `CLAUDE.md`, manda `CLAUDE.md`.
 
-Última actualización: 17-12-2026, tras la **tanda 55** (cartas del precon «Doom Prevails»).
+Última actualización: 21-12-2026, tras la **tanda 56** (mazo «Planeswalkers (Commodore Guff)» de Picón).
 
 ---
 
@@ -26,7 +26,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 ### Ahora sois dos personas: cómo no pisaros
 
 1. **Antes de empezar cualquier cosa: «Fetch origin» y luego «Pull origin»** en GitHub Desktop. Claude debe recordarlo al empezar cada tanda.
-2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **56**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «56» a la vez, chocaréis.
+2. **Avisaos de qué tanda vais a hacer y con qué número** (la siguiente libre es la **57**). Cada tanda añade un bloque `Tanda N` al final del script de `app/index.html`; si los dos hacéis la «57» a la vez, chocaréis.
 3. **Subid cambios pequeños y a menudo.** Cuanto más tiempo pase entre el «Pull» y el «Push», más probable es un conflicto.
 4. Si GitHub Desktop avisa de **conflicto en `app/index.html`**: casi siempre es porque los dos habéis añadido un bloque al final o un mazo a `PRESET_DECKS`. Hay que **conservar los dos bloques** (uno detrás del otro), nunca borrar el del otro. Después, volver a pasar las pruebas.
 5. No subáis nada que no haya pasado las tres comprobaciones del apartado 6.
@@ -41,7 +41,7 @@ Léelo junto con [`CLAUDE.md`](../CLAUDE.md), que tiene las normas obligatorias.
 | Voz | `server/voice.js` | WebRTC. |
 | Catálogo | `server/rules-catalog.mjs` | Descarga cada día las cartas Oracle de Scryfall (refresca los textos de los mazos) y el reglamento oficial (solo se guarda). |
 | Motor nativo nuevo | `server/engine/*.mjs` | Experimental, **no se usa**. No conectarlo sin que lo pidan. |
-| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **366** y pasan todas. |
+| Pruebas | `tests/*.test.mjs` | `node:test`, sin dependencias. Ahora hay **373** y pasan todas. |
 | Planes del motor | `docs/rules-engine-migration.md`, `docs/migration-status.md` | Reglas grandes que faltan (capas, reemplazos…). |
 
 Detalles del modo servidor y de las convenciones del motor: ver `CLAUDE.md`.
@@ -93,6 +93,7 @@ Se trabaja por **tandas** numeradas. Cada tanda es un bloque al final del script
 | 53 | Precons, cuarta tanda grande (85 cartas): hechizos cuyo texto entero no se leía (Death Grasp, Rush of Knowledge, Wave Goodbye, Celestial Judgment, Incite Rebellion, Reckless Endeavor, From the Ashes…), encantamientos de mantenimiento y paso final (Price of Knowledge, Fevered Visions, Well of Ideas, Endless Ranks of the Dead), más doblado de daño (Dictate of the Twin Gods, Angrath's Marauders, Fiendish Duo, Gratuitous Violence, Thor +1), límites de ataque por defensor (Crawlspace, Judoon), Gorma, Brago, Lurking Predators, Myth Unbound y Arcane Melee. Arregla también Queen Marchesa (tanda 52 miraba mal quién es el monarca). Precons que fallan: 1.955 a **1.870** (0 regresiones). |
 | 54 | Precons, quinta tanda grande (100 cartas): costes nuevos de habilidades (quitar un contador de un permanente tuyo, descartar tu mano, sacrificar dos o tres permanentes, X que no es maná: sacrificar X Tesoros, exiliar X cartas, girar X Caballeros, quitar todos los contadores), efectos de habilidades que eran a mano (Fain, Tariel, Bag of Tricks, Ashling the Pilgrim, Dragon Whelp, Slate of Ancestry, Keskit…), disparos con eventos que ya existían (Simic Ascendancy, Shalai and Hallar, Archfiend of Spite, Tomik, Karazikar, Lulu, Blood Tyrant, Alandra, Dimir Spybug, Erdwal Illuminator, Mind's Eye…), sagas y hechizos de «revela hasta» (The Mending of Dominaria, Songbirds' Blessing, Old Stickfingers). También arregla en la tanda 52 la vuelta del cementerio con «hasta» y fuerza total 0. Fallan 1.870 → 1.770. |
 | 55 | Precon «Doom Prevails» (*Marvel Super Heroes Commander*, Doctor Doom): de sus 88 cartas distintas, 30 tenían algo sin automatizar o que el motor leía mal; ahora queda 1. «Conspirar» es ahora un evento (`l55connive`) para las cartas que reaccionan a él (Glorious Purpose, Iron Monger, Ultron); descartes (Doctor Doom, Containment Construct, Currency Converter); suspender dado por una carta (Kang Prime, Doom's Time Platform); milagro {0} (Molecule Man); Lady Loki, Helmut Zemo, copias atacando (Loki, Living Laser), Stilt-Man, Klaw, Batroc (multiestímulo), Titania, Typhoid Mary, Extract Power, Progenitor's Icon; y las que se leían mal: Damocles Base (elección villana), Killmonger, Kang Dynasty, Age of Ultron, Endless Ranks of HYDRA, Loki's Scepter y Lethal Scheme. Nombres internos `l55`. |
+| 56 | Mazo «Planeswalkers (Commodore Guff)» de Picón: revisadas sus 89 cartas distintas, incluidas las que «Comprobar cartas» daba por buenas pero hacían otra cosa. Emblemas que se resolvían una vez en lugar de quedarse (Teferi, Hero of Dominaria −8; Ral, Izzet Viceroy −8); Gideon, Ally of Zendikar +1; Ral −3; Teferi, Master of Time (turno de cualquier jugador y −3 con fase); Teferi, Time Raveler (los oponentes solo lanzan a velocidad de conjuro); copias de habilidades de lealtad (Leori, Repeated Reverberation, que también copia hechizos); Ajani Unrelenting −2 y −3; The Theorist −2; Nahiri −2; Fulminous Forte; Way of the Mind Sculptor; Arcane Denial (se roba en el siguiente mantenimiento); Myriad Landscape; Mobilized District (reducción de coste); Teyo, Lightshield Expert (bots). Para todos los mazos: Exotic Orchard y Fellwar Stone dan solo los colores de las tierras rivales, los conjuros legendarios exigen una leyenda también a las personas, y las habilidades de lealtad solo se activan a velocidad de conjuro. Nombres internos `l56`. |
 
 ### Cifras medidas (auditoría de las 32.591 cartas legales en Commander, tras la tanda 41)
 
@@ -106,16 +107,16 @@ No publiques porcentajes de cobertura sin haberlos medido.
 
 ## 5. Próximos pasos (lo pendiente)
 
-1. **Cuarta tanda de `CDH`** (las 35 cartas que faltan; casi todas necesitan reglas nuevas del motor). Agrupadas por lo que necesitan:
+1. **Cuarta tanda de `CDH`** (las cartas que faltaban tras la tanda 46, menos los dos Teferi que hizo la 56; casi todas necesitan reglas nuevas del motor). Agrupadas por lo que necesitan:
    - Copiar hechizos o permanentes, y cambiar objetivos: Dualcaster Mage, Narset's Reversal, Deflecting Swat, Twinning Staff, Scion of the Ur-Dragon, Sarkhan Soul Aflame, Sunfrill Imitator.
    - Lanzar desde biblioteca, cementerio o exilio: Bolas's Citadel, Underworld Breach, Six, Emet-Selch, Rivaz, Kotis (la primera habilidad), Valgavoth.
    - Reemplazos de contadores: Vorinclex.
-   - Fases: Teferi, Master of Time. Estáticas especiales: Teferi, Time Raveler; Angelic Arbiter; Serra's Emissary.
+   - Estáticas especiales: Angelic Arbiter; Serra's Emissary.
    - Maná especial y costes con {X} en habilidades: Klauth, Arena of Glory, Kessig Wolf Run, Bronzebeak Foragers.
    - Y otras sueltas (Master of Cruelties, que exige atacar solo; Angel of Jubilation; Gisela, the Broken Blade, que necesita fusionar; Transpose; Welcome to . . .; Skrelv; Quicksilver Elemental…). Lista completa en el informe `tanda46.md` de Miguel.
 2. **Lo que sigue fallando de lo más jugado** (fuera de `CDH`): Phyrexian Metamorph, Vesuva, Strionic Resonator, Dryad of the Ilysian Grove, Yavimaya, Mystic Forge, Veil of Summer, Puresteel Paladin, Clever Concealment… Casi todas necesitan copias, cambios de tipo de tierra, fases o lanzar desde la biblioteca.
 3. **Reglas grandes del motor** (ver `docs/rules-engine-migration.md`): capas, efectos de reemplazo generales, copias, fases. Desbloquearían muchas cartas de golpe, pero son trabajo largo y delicado.
-4. **Planeswalker Party** (tanda 48), lo que falta: copiar habilidades (Jaya's Phoenix, la parte de copiar; Leori, Sparktouched Hunter; Repeated Reverberation) y la fase (Vronos, Masked Inquisitor +1). Además, Sparkshaper Visionary convierte a los planeswalkers en criaturas pero siguen contando como planeswalkers, y los impuestos de Norn's Annex se pagan solos (maná blanco si hay, si no 2 vidas).
+4. **Planeswalker Party** (tanda 48), lo que falta: copiar habilidades (Jaya's Phoenix, la parte de copiar; Leori y Repeated Reverberation ya funcionan, tanda 56) y la fase (Vronos, Masked Inquisitor +1). Además, Sparkshaper Visionary convierte a los planeswalkers en criaturas pero siguen contando como planeswalkers, y los impuestos de Norn's Annex se pagan solos (maná blanco si hay, si no 2 vidas).
 5. **Doom Prevails** (tanda 55), lo que falta: Archnemesis (un Aura que encanta a un jugador; el motor no sabe anexar Auras a jugadores). Y dos simplificaciones: el maná «solo para Villanos» se puede gastar en cualquier cosa (Villainous Hideout, como las demás tierras de tipo elegido) y el motor no tiene cartas «boca abajo», así que las que exilian Extract Power y Klaw pueden verse en el exilio.
 6. Planeswalkers: 260 habilidades de lealtad aún «a mano» (casi todas textos únicos). Falta también «hasta tu próximo turno, una criatura recibe −N/−N» (modificadores que duren hasta el siguiente turno).
 

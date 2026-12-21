@@ -30997,6 +30997,257 @@ l31Op('l55ConvConnive', 'Cada criatura que la convocó conspira', function (op, 
   try { const sp = AB(c).spell || []; const k = sp.length ? sp[0].k : null; if (k === 'l55Extract') return Math.max(r, 7); if (k === 'l55Ranks') return Math.max(r, 3 + oppsOf(s).filter(alive).length); } catch (e) { console.error(e); }
   return r;
 }; }
+/* =====================================================================
+   Tanda 56: the deck «Planeswalkers (Commodore Guff)» of Picón, card by card. Emblems that were resolved once instead of staying
+   (Teferi, Hero of Dominaria; Ral, Izzet Viceroy), loyalty abilities read by halves (Ajani Unrelenting, The Theorist, Nahiri),
+   copies of loyalty abilities (Leori, Repeated Reverberation), Teferi, Master of Time (any turn, phasing), Teferi, Time Raveler
+   (opponents only at sorcery speed), delayed draws (Arcane Denial), Fulminous Forte, Way of the Mind Sculptor, Spark Double,
+   Myriad Landscape, Mobilized District, Exotic Orchard and Fellwar Stone (colours of the lands of the opponents), legendary
+   sorceries for people, and loyalty abilities only at sorcery speed.
+   ===================================================================== */
+const l56Ok = (fn, ...a) => { try { return fn(...a); } catch (e) { console.error('tanda 56', e); return undefined; } };
+const l56T = () => G.turnsTaken;
+const l56IS = c => /\b(instant|sorcery)\b/i.test(D(c).type_line || '');
+const l56Hand = s => G.p[s].hand.map(id => G.cards[id]).filter(Boolean);
+
+/* ---------- what each text does: the whole effect of a loyalty ability or of a sentence ---------- */
+const L56_FX = [
+  // Gideon, Ally of Zendikar +1
+  [/^until end of turn, (?:~|gideon|he) becomes a 5\/5 human soldier ally creature with indestructible that's still a planeswalker\. prevent all damage that would be dealt to him this turn$/, () => [{ k: 'l56GideonAlly' }]],
+  // Gideon Jura with the short name of the newer Oracle texts
+  [/^during target opponent's next turn, creatures that player controls attack gideon(?: jura)? if able$/, () => [{ k: 'l48Lure' }]],
+  [/^until end of turn, gideon(?: jura)? becomes a 6\/6 human soldier creature that's still a planeswalker\. prevent all damage that would be dealt to him this turn$/, () => [{ k: 'l48GideonAnim' }]],
+  // Ral, Izzet Viceroy −3 and −8
+  [/^(?:~|ral) deals damage to target creature equal to the total number of instant and sorcery cards you own in exile and in your graveyard$/, () => [{ k: 'l56RalDmg' }]],
+  [/^you get an emblem with "whenever you cast an instant or sorcery spell, this emblem deals 4 damage to any target and you draw two cards\.?"$/, () => [{ k: 'l56Emb', on: 'is', ops: [{ k: 'dmg', n: 4, f: 'any target' }, { k: 'draw', n: 2 }], text: 'cada vez que lances un instantáneo o conjuro, 4 de daño a cualquier objetivo y robas dos cartas' }]],
+  // Teferi, Hero of Dominaria +1 and −8
+  [/^draw a card\. at the beginning of the next end step, untap up to two lands$/, () => [{ k: 'draw', n: 1 }, { k: 'l56EndUntap', n: 2 }]],
+  [/^you get an emblem with "whenever you draw a card, exile target permanent an opponent controls\.?"$/, () => [{ k: 'l56Emb', on: 'draw', ops: [{ k: 'exile', f: 'permanent an opponent controls' }], text: 'cada vez que robes una carta, exilia un permanente de un oponente' }]],
+  // Teferi, Master of Time −3
+  [/^target creature you don't control phases out$/, () => [{ k: 'l56Phase' }]],
+  // Ajani Unrelenting −2 and −3
+  [/^discard your hand, then draw a card for each creature you control$/, () => [{ k: 'l56AjaniDraw' }]],
+  [/^(?:~|ajani) deals 4 damage to each creature except for tokens you control$/, () => [{ k: 'l56AjaniDmg', n: 4 }]],
+  // The Theorist, Jace Beleren −2
+  [/^for each opponent, return up to one target artifact or creature that player controls to its owner's hand$/, () => [{ k: 'l56EachBounce' }]],
+  // Nahiri, the Harbinger −2: «tapped» goes only with the artifact and the creature
+  [/^exile target enchantment, tapped artifact, or tapped creature$/, () => [{ k: 'l56NahiriEx' }]],
+  // Leori, Sparktouched Hunter
+  [/^choose a planeswalker type\. until end of turn, whenever you activate an ability of a planeswalker of that type, copy that ability\. you may choose new targets for the copies$/, () => [{ k: 'l56Leori' }]],
+  // Repeated Reverberation
+  [/^when you next cast an instant spell, cast a sorcery spell, or activate a loyalty ability this turn, copy that spell or ability twice\. you may choose new targets for the copies$/, () => [{ k: 'l56Rep' }]],
+  // Fulminous Forte
+  [/^~ deals (\d+) damage to each creature and planeswalker your opponents control$/, m => [{ k: 'l56DmgOpps', n: +m[1] }]],
+  // Myriad Landscape
+  [/^search your library for up to two basic land cards that share a land type, put them onto the battlefield tapped, then shuffle$/, () => [{ k: 'l56Myriad' }]]
+];
+const l56Norm = t => String(t || '').toLowerCase().replace(/\s*\([^)]*\)/g, '').replace(/[“”]/g, '"').replace(/’/g, "'").replace(/\s+/g, ' ').trim().replace(/\.$/, '').trim();
+function l56Fx(t) { t = l56Norm(t); for (const [re, f] of L56_FX) { const m = t.match(re); if (m) return f(m); } return null; }
+{ const _pe56 = parseEffects; parseEffects = function (s) { try { const r = typeof s === 'string' ? l56Fx(s) : null; if (r) return r; } catch (e) { console.error(e); } return _pe56.apply(this, arguments); }; }
+
+/* ---------- lines ---------- */
+const L56_ANYTURN = /^you may activate loyalty abilities of (?:~|teferi) on any player's turn any time you could cast an instant$/;
+function l56Line(a, l) {
+  const t = l29T(l);
+  if (L56_ANYTURN.test(t)) return l31Flag(a, 'l56AnyTurn');
+  if (/^each opponent can cast spells only any time they could cast a sorcery$/.test(t)) return l31Flag(a, 'l56SorcOnly');
+  if (/^whenever you activate a loyalty ability, if you removed two or more loyalty counters to activate it, draw a card$/.test(t))
+    return x26Trig(a, { ev: 'activate', who: 'you', run: (x, info) => { const z = info.c && info.c.l56Last; if (z && z.t === l56T() && z.loy != null && z.loy <= -2) trigger(x, [{ k: 'draw', n: 1 }]); } });
+  if (/^you may have (?:~|this creature) enter as a copy of a creature or planeswalker you control, except it enters with an additional \+1\/\+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker, and it isn't legendary(?: if that permanent is legendary)?$/.test(t)) return l31Flag(a, 'l35Clone', { pw: true, nonleg: true, plus: true });
+  if (/^when you next cast an instant spell, cast a sorcery spell, or activate a loyalty ability this turn, copy that spell or ability twice\. you may choose new targets for the copies$/.test(t)) { a.l56Spell = [{ k: 'l56Rep' }]; return true; }
+  return false;
+}
+{ const _el56 = eoeLine; eoeLine = function (a, l, PE) { try { if (l56Line(a, l)) return true; } catch (e) { console.error('l56Line', l, e); } return _el56.apply(this, arguments); }; }
+// what is corrected once the whole card has been read
+function l56Fix(a, d) {
+  if (a.l56Spell) a.spell = a.l56Spell;
+  const gone = new Set();
+  for (const act of [...(a.acts || []), ...(a.x26PwActs || [])]) {
+    const body = l56Norm(String(act.text || '').replace(/^[^:]*:\s*/, '')); let ops = l56Fx(body);
+    if (!ops && /^search your library for up to two basic land cards that share a land type/.test(body)) ops = [{ k: 'l56Myriad' }];
+    if (ops) { act.ops = ops; if (act.manual) { act.manual = false; gone.add(act.loy); } a.emptyOps = (a.emptyOps || []).filter(z => l56Norm(z) !== body); }
+    // Mobilized District
+    if (/this ability costs \{1\} less to activate for each legendary creature and planeswalker you control$/.test(body)) act.l56Less = true;
+    // loyalty abilities: only when you could cast a sorcery (CR 606.3)
+    if (act.loy != null && !(act.cond && act.cond.sorcery)) act.cond = Object.assign({}, act.cond, { sorcery: true });
+  }
+  if (gone.size && a.manual) a.manual = a.manual.filter(z => { const m = String(z).match(/^Habilidad ([+−-]?)(\d+) de lealtad/); return !(m && gone.has((m[1] === '+' || !m[1] ? 1 : -1) * +m[2])); });
+  // modes: Fulminous Forte
+  for (const md of (a.modal && a.modal.modes) || []) { const ops = l56Fx(md.text); if (ops) md.ops = ops; }
+  // Arcane Denial: the cards are drawn at the beginning of the next turn's upkeep
+  const tx = l56Norm(d.oracle_text);
+  if (/its controller may draw up to two cards at the beginning of the next turn's upkeep\.? you draw a card at the beginning of the next turn's upkeep$/.test(tx)) a.spell = [...(a.spell || []).filter(o => o.k === 'counter'), { k: 'l56Denial' }];
+  // Exotic Orchard, Fellwar Stone
+  if (a.mana && /\{t\}: add one mana of any color that a land an opponent controls could produce/.test(tx)) a.l56OppMana = true;
+}
+{ const _ab56 = abOf; abOf = function (d) { const a = _ab56.apply(this, arguments); try { if (a && d && !a.l56Done) { a.l56Done = true; l56Fix(a, d); } } catch (e) { console.error('l56Fix', e); } return a; }; }
+
+/* ---------- delayed effects: the next end step and the next upkeep ---------- */
+const l56Later = (list, s, ops, name) => (G[list] ||= []).push({ s, ops, name, t: l56T() });
+function l56Due(list, ok) { const due = (G[list] || []).filter(ok); if (!due.length) return; G[list] = G[list].filter(z => !due.includes(z)); for (const z of due) if (alive(z.s) && !G.over) seatOps(z.s, z.ops, { src: null }, z.name); }
+{ const _xu56 = xUpkeep; xUpkeep = function (s) { const r = _xu56.apply(this, arguments); l56Ok(() => l56Due('l56Up', z => z.t < l56T())); return r; }; }
+{ const _xe56 = xEndStep; xEndStep = function (s) {
+  const r = _xe56.apply(this, arguments);
+  l56Ok(() => { l56Due('l56End', () => true); for (const o of aliveSeats()) if (o !== s && isBotSeat(o)) l56BotAnyTurn(o); });
+  return r;
+}; }
+l31Op('l56EndUntap', op => `En el próximo paso final, enderezar hasta ${op.n} tierras`, function (op, ctx) { l56Later('l56End', ctx.seat, [{ k: 'untapLands', n: op.n }], 'Teferi, Hero of Dominaria'); log(`Al inicio del próximo paso final, ${pn(ctx.seat)} enderezará hasta ${op.n} tierras.`); });
+l31Op('l56Denial', 'En el próximo mantenimiento, el controlador del hechizo puede robar hasta dos cartas y tú robas una', function (op, ctx) {
+  const w = ctx.lastTC; if (w != null && G.p[w] && alive(w)) l56Later('l56Up', w, [{ k: 'l56MayDraw', n: 2 }], 'Arcane Denial');
+  l56Later('l56Up', ctx.seat, [{ k: 'draw', n: 1 }], 'Arcane Denial');
+  log(`Al inicio del mantenimiento del próximo turno, ${w != null && G.p[w] ? `${pn(w)} podrá robar hasta dos cartas y ` : ''}${pn(ctx.seat)} robará una (Arcane Denial).`);
+});
+l31Op('l56MayDraw', op => `Puedes robar hasta ${op.n} cartas`, function (op, ctx) { drawCards(ctx.seat, op.n); log(`${pn(ctx.seat)} roba ${op.n} cartas.`); }, async function (op, pr) {
+  const i = __R(ME, G, await askChoice(`${pr.title}: ¿cuántas cartas robas?`, ['Dos cartas', 'Una carta', 'Ninguna'])); const n = 2 - (i == null ? 0 : +i);
+  if (n > 0) drawCards(pr.ctx.seat, n); log(`${pn(pr.ctx.seat)} roba ${n} carta${n === 1 ? '' : 's'}.`);
+});
+
+/* ---------- emblems ---------- */
+const l56DrawN = s => { const p = G.p[s]; return p.drawT === l56T() ? (p.drawN || 0) : 0; };
+l31Op('l56Emb', op => `Emblema: ${op.text}`, function (op, ctx) {
+  const s = ctx.seat, src = l28Src(ctx), p = G.p[s]; (p.l56Emb ||= []).push({ on: op.on, ops: op.ops, name: src ? D(src).name : 'Emblema' });
+  if (op.on === 'draw' && !(p.l56Drawn && p.l56Drawn.t === l56T())) p.l56Drawn = { t: l56T(), n: l56DrawN(s) };
+  log(`${pn(s)} obtiene un emblema: ${esc(op.text)}.`, 'good');
+});
+function l56EmbRun(s, on) { for (const e of (G.p[s] && G.p[s].l56Emb) || []) if (e.on === on && alive(s) && !G.over) { log(`Emblema de ${esc(e.name)} (${pn(s)}).`); seatOps(s, e.ops, { src: null }, `Emblema de ${e.name}`); } }
+// each card drawn is counted once, also the ones drawn while another draw is being resolved
+{ const _dc56 = drawCards; drawCards = function (s) {
+  const p = G && G.p[s], has = p && (p.l56Emb || []).some(e => e.on === 'draw');
+  if (has && !(p.l56Drawn && p.l56Drawn.t === l56T())) p.l56Drawn = { t: l56T(), n: l56DrawN(s) };
+  const r = _dc56.apply(this, arguments);
+  if (has) l56Ok(() => { const k = l56DrawN(s) - p.l56Drawn.n; if (k > 0) { p.l56Drawn.n += k; for (let i = 0; i < k; i++) l56EmbRun(s, 'draw'); } });
+  return r;
+}; }
+
+/* ---------- effects ---------- */
+l31Op('l56GideonAlly', 'Hasta el final del turno, es una criatura 5/5 indestructible que sigue siendo planeswalker; se previene todo el daño que se le haga', function (op, ctx) { const c = l28Src(ctx); if (!c || c.zone !== 'bf') return; l48Animate(c, 5, 5, ['Human', 'Soldier', 'Ally'], ['indestructible']); c.l48NoDmgT = l56T(); log(`${cn(c)} es una criatura 5/5 indestructible hasta el final del turno y se previene todo el daño que se le haga.`); });
+const l56RalN = s => Object.values(G.cards).filter(c => c && c.owner === s && (c.zone === 'gy' || c.zone === 'exile') && !c.token && l56IS(c)).length;
+EOE_TGT.l56RalDmg = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => { const n = l56RalN(ctx.seat); return n ? bestBy(permsAll().filter(c => c.ctl !== ctx.seat && alive(c.ctl) && isCreature(c) && !l21Hex(c, ctx.seat) && toughLeft(c) <= n), c => value(c)) : null; } };
+l31Op('l56RalDmg', 'Hace a una criatura tanto daño como instantáneos y conjuros tuyos hay en tu exilio y tu cementerio', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; const n = l56RalN(ctx.seat), src = l28Src(ctx); log(`${src ? cn(src) : pn(ctx.seat)} hace ${n} de daño a ${cn(t)}.`, 'bad'); if (n) dealDamage(t, n, src); sba(); });
+EOE_TGT.l56Phase = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && isCreature(c) && c.ctl !== ctx.seat && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && alive(c.ctl) && isCreature(c) && !l21Hex(c, ctx.seat)), c => value(c)) };
+l31Op('l56Phase', 'Una criatura que no controlas sale de fase hasta el próximo turno de su controlador', function (op, ctx, t) { if (t && t.zone === 'bf') l24RippleDo(t.ctl, [t]); });
+l31Op('l56AjaniDraw', 'Descarta tu mano y roba una carta por cada criatura que controlas', function (op, ctx) { const s = ctx.seat, h = l56Hand(s); for (const c of h) moveCard(c, 'gy'); const n = permsOf(s).filter(isCreature).length; log(`${pn(s)} descarta su mano (${h.length}) y roba ${n} carta${n === 1 ? '' : 's'}.`); if (n) drawCards(s, n); });
+l31Op('l56AjaniDmg', op => `${op.n} de daño a cada criatura, salvo las fichas que controlas`, function (op, ctx) { const src = l28Src(ctx), l = permsAll().filter(c => isCreature(c) && !(c.token && c.ctl === ctx.seat)); for (const c of l) dealDamage(c, op.n, src); log(`${op.n} de daño a ${l.length} criatura${l.length === 1 ? '' : 's'}.`, 'bad'); sba(); });
+l31Op('l56DmgOpps', op => `${op.n} de daño a cada criatura y planeswalker de tus oponentes`, function (op, ctx) { const src = l28Src(ctx), l = oppsOf(ctx.seat).filter(alive).flatMap(o => permsOf(o)).filter(c => isCreature(c) || isPW(c)); for (const c of l) dealDamage(c, op.n, src); log(`${op.n} de daño a ${l.length} criatura${l.length === 1 ? '' : 's'} y planeswalkers rivales.`, 'bad'); sba(); });
+const l56BounceList = (s, o) => permsOf(o).filter(c => (isCreature(c) || isType(c, 'artifact')) && !l21Hex(c, s));
+function l56BounceDo(s, got) { for (const c of got) if (c.zone === 'bf') { log(`${cn(c)} vuelve a la mano de ${pn(c.owner)}.`); moveCard(c, 'hand'); } recomputeMods(); sba(); }
+l31Op('l56EachBounce', 'Por cada oponente, devuelve hasta un artefacto o criatura suyo a la mano de su propietario', function (op, ctx) { const s = ctx.seat; l56BounceDo(s, oppsOf(s).filter(alive).map(o => bestBy(l56BounceList(s, o), c => (c.token ? 1 : 0) + value(c))).filter(Boolean)); }, async function (op, pr) {
+  const s = pr.ctx.seat, got = [];
+  for (const o of oppsOf(s).filter(alive)) { const l = l56BounceList(s, o); if (!l.length) continue; const c = __R(ME, G, await pickFromList(l, `${pr.title}: elige un artefacto o criatura de ${G.p[o].name} (Cancelar = ninguno)`)); if (c) got.push(c); }
+  l56BounceDo(s, got);
+});
+const l56NahOk = c => isType(c, 'enchantment') || (c.tapped && (isType(c, 'artifact') || isCreature(c)));
+EOE_TGT.l56NahiriEx = { valid: (op, ctx, x) => { const c = x && x.card; return !!(c && c.zone === 'bf' && l56NahOk(c) && !l21Hex(c, ctx.seat)); }, target: (op, ctx) => bestBy(permsAll().filter(c => c.ctl !== ctx.seat && alive(c.ctl) && l56NahOk(c) && !l21Hex(c, ctx.seat)), c => value(c)) };
+l31Op('l56NahiriEx', 'Exilia un encantamiento, un artefacto girado o una criatura girada', function (op, ctx, t) { if (!t || t.zone !== 'bf') return; log(`${cn(t)} se exilia.`); moveCard(t, 'exile'); recomputeMods(); sba(); });
+// Teyo, Lightshield Expert: bots took the counter for something harmful and chose nothing
+{ const _tg56 = EOE_TGT.l28T.target; EOE_TGT.l28T.target = function (op, ctx) {
+  if (op && (op.acts || []).some(a => a.a === 'según tipo')) { const ok = c => EOE_TGT.l28T.valid(op, ctx, { card: c }); return bestBy(l48PWs(ctx.seat).filter(ok), c => value(c)) || bestBy(permsOf(ctx.seat).filter(c => isCreature(c) && ok(c)), c => value(c)); }
+  return _tg56.apply(this, arguments);
+}; }
+// Myriad Landscape: the two lands share a land type
+const L56_BT = ['plains', 'island', 'swamp', 'mountain', 'forest'];
+const l56Basics = s => l41Lib(s).filter(c => isType(c, 'land') && /\bbasic\b/i.test(D(c).type_line || ''));
+const l56Share = (x, y) => L56_BT.some(t => isType(x, t) && isType(y, t));
+function l56MyriadDo(s, got) { for (const c of got) { moveCard(c, 'bf', { ctl: s }); if (c.zone === 'bf') c.tapped = true; } shuffle(G.p[s].lib); log(got.length ? `${pn(s)} pone ${got.map(cn).join(' y ')} en el campo girada${got.length > 1 ? 's' : ''}.` : `${pn(s)} no busca ninguna tierra.`); sba(); render(); }
+l31Op('l56Myriad', 'Buscar hasta dos tierras básicas que compartan un tipo de tierra', function (op, ctx) {
+  const s = ctx.seat, l = l56Basics(s); const have = t => permsOf(s).filter(x => isLand(x) && isType(x, t)).length; let best = l.slice(0, 1), bv = -Infinity;
+  for (const t of L56_BT) { const g = l.filter(c => isType(c, t)).slice(0, 2); if (!g.length) continue; const v = g.length * 10 - have(t); if (v > bv) { bv = v; best = g; } }
+  l56MyriadDo(s, best);
+}, async function (op, pr) {
+  const s = pr.ctx.seat, l = l56Basics(s), got = [];
+  const a = l.length ? __R(ME, G, await pickFromList(l, `${pr.title}: elige una tierra básica (Cancelar = ninguna)`)) : null;
+  if (a) { got.push(a); const r = l.filter(c => c !== a && l56Share(a, c)); const b = r.length ? __R(ME, G, await pickFromList(r, `${pr.title}: elige otra que comparta tipo con ${D(a).name} (Cancelar = solo una)`)) : null; if (b) got.push(b); }
+  l56MyriadDo(s, got);
+});
+{ const _co56 = actCost; actCost = function (act, s) { const r = _co56.apply(this, arguments); if (act && act.l56Less && G) return Object.assign({}, r, { generic: Math.max(0, r.generic - permsOf(s).filter(x => isPW(x) || (isCreature(x) && /\blegendary\b/i.test(D(x).type_line || '') && !x.x26NoLegend)).length) }); return r; }; }
+// Exotic Orchard, Fellwar Stone: the colours that the lands of the opponents could produce; without any of them there is no mana
+let l56InOpp = false;
+function l56OppCols(s) {
+  const key = `${l56T()}|${G.bf.length}|${G.bf[G.bf.length - 1]}|${aliveSeats().length}`; if (!G.l56Cols || G.l56Cols.key !== key) G.l56Cols = { key, v: {} };
+  if (G.l56Cols.v[s]) return G.l56Cols.v[s];
+  const out = new Set(); l56InOpp = true;
+  try { for (const o of oppsOf(s).filter(alive)) for (const c of permsOf(o)) if (isLand(c) && !AB(c).l56OppMana) for (const k of producedColors(c, o)) if (COLORS.includes(k)) out.add(k); } finally { l56InOpp = false; }
+  return (G.l56Cols.v[s] = [...out]);
+}
+{ const _mo56 = manaOf; manaOf = function (c) {
+  const m = _mo56.apply(this, arguments);
+  try { if (m && G && !l56InOpp && c && c.zone === 'bf' && AB(c).l56OppMana) { const k = l56OppCols(c.ctl); return k.length ? Object.assign({}, m, { cols: k.slice() }) : null; } } catch (e) { console.error(e); }
+  return m;
+}; }
+
+/* ---------- copies of loyalty abilities: Leori, Repeated Reverberation ---------- */
+const l56PwTypes = c => String(D(c).type_line || '').split('—').slice(1).join(' ').trim().split(/\s+/).filter(Boolean);
+function l56LeoriSet(s, ty) { const p = G.p[s]; if (!p.l56Leori || p.l56Leori.t !== l56T()) p.l56Leori = { t: l56T(), l: [] }; p.l56Leori.l.push(ty); log(`${pn(s)} elige ${esc(ty)}: este turno se copia cada habilidad que active de un planeswalker de ese tipo.`, 'good'); }
+l31Op('l56Leori', 'Elige un tipo de planeswalker: este turno, cada habilidad que actives de un planeswalker de ese tipo se copia', function (op, ctx) {
+  const c = bestBy(l48PWs(ctx.seat).filter(x => l56PwTypes(x).length), x => (l48LoyUsed(x) < l48LoyAllowed(x) ? 10 : 0) + value(x)); if (c) l56LeoriSet(ctx.seat, l56PwTypes(c)[0]);
+}, async function (op, pr) {
+  const s = pr.ctx.seat; const own = [...l48PWs(s), ...l56Hand(s), ...G.p[s].cmdz.map(id => G.cards[id])].filter(c => c && l48IsPWCard(c)); const ty = [...new Set(own.flatMap(l56PwTypes))];
+  if (!ty.length) { log(`${pn(s)} no tiene planeswalkers cuyo tipo elegir.`); return; }
+  const i = __R(ME, G, await askChoice(`${pr.title}: elige un tipo de planeswalker`, ty)); l56LeoriSet(s, ty[i == null ? 0 : +i] || ty[0]);
+});
+l31Op('l56Rep', 'El próximo instantáneo o conjuro que lances, o la próxima habilidad de lealtad que actives este turno, se copia dos veces', function (op, ctx) { const p = G.p[ctx.seat]; p.l56Rep = { t: l56T(), n: (p.l56Rep && p.l56Rep.t === l56T() ? p.l56Rep.n : 0) + 1 }; log(`${pn(ctx.seat)}: el próximo instantáneo, conjuro o habilidad de lealtad de este turno se copiará dos veces.`, 'good'); });
+{ const _ma56 = x26MarkAct; x26MarkAct = function (act, c) { if (G && act && c) c.l56Last = { t: l56T(), loy: act.loy != null ? act.loy : null }; return _ma56.apply(this, arguments); }; }
+{ const _fe56 = fxEv; fxEv = function (ev, info) {
+  l56Ok(() => {
+    if (!G || !info || !info.c) return; const c = info.c;
+    if (ev === 'cast' && info.s != null && l56IS(c) && !c.isCopy) { const p = G.p[info.s], z = p && p.l56Rep; if (z) { p.l56Rep = null; if (z.t === l56T()) { c.l35Copy = (c.l35Copy || 0) + 2 * z.n; log(`Repeated Reverberation: ${cn(c)} se copiará ${2 * z.n} veces.`, 't'); } } }
+    if (ev === 'activate' && info.ctl != null && isPW(c)) {
+      const p = G.p[info.ctl]; let n = 0; const le = p.l56Leori; if (le && le.t === l56T()) n += le.l.filter(ty => l56PwTypes(c).includes(ty)).length;
+      const z = p.l56Rep; if (z && c.l56Last && c.l56Last.t === l56T() && c.l56Last.loy != null) { p.l56Rep = null; if (z.t === l56T()) n += 2 * z.n; }
+      G.l56Act = n ? { id: c.id, s: info.ctl, n, t: l56T() } : null;
+    }
+  });
+  const r = _fe56.apply(this, arguments);
+  if (ev === 'cast' && info && info.c && info.s != null) l56Ok(() => { if (G && G.p[info.s] && l56IS(info.c)) l56EmbRun(info.s, 'is'); });
+  return r;
+}; }
+function l56Copies(ops, ctx) {
+  const z = G && G.l56Act; if (!z || !ctx || !ctx.src || ctx.src.id !== z.id || ctx.seat !== z.s || z.t !== l56T()) return 0;
+  const c = G.cards[z.id]; if (!c || !allActs(c).some(a => a.ops === ops)) return 0;
+  G.l56Act = null; log(`La habilidad de ${cn(c)} se copia${z.n > 1 ? ` ${z.n} veces` : ''}.`, 't'); return z.n;
+}
+{ const _ro56 = runOpsAI; runOpsAI = function (ops, ctx) { const n = l56Copies(ops, ctx); const r = _ro56.apply(this, arguments); for (let i = 0; i < n && G && !G.over; i++) _ro56.call(this, ops, Object.assign({}, ctx, { tgtSeen: null })); return r; }; }
+{ const _uo56 = userOps; userOps = function (ops, ctx, src) { const n = l56Copies(ops, ctx); const r = _uo56.apply(this, arguments); for (let i = 0; i < n && G && !G.over; i++) _uo56.call(this, ops, Object.assign({}, ctx, { tgtSeen: null }), src); return r; }; }
+{ const _ss56 = spellScore; spellScore = function (s, c, phase) {
+  const r = _ss56.apply(this, arguments);
+  try { if ((AB(c).spell || []).some(o => o.k === 'l56Rep')) return phase !== 'combat' && G.active === s && l48PWs(s).some(x => l48LoyUsed(x) < l48LoyAllowed(x)) ? 25 : 0; } catch (e) { console.error(e); }
+  return r;
+}; }
+
+/* ---------- Teferi, Master of Time: his loyalty abilities on any player's turn ---------- */
+const l56Free = act => Object.assign({}, act, { cond: Object.assign({}, act.cond, { sorcery: false }) });
+const l56Any = c => !!(c && c.zone === 'bf' && AB(c).l56AnyTurn);
+{ const _ra56 = respActs; respActs = function (x, o) { const r = _ra56.apply(this, arguments); try { if (l56Any(x) && x.ctl === o) return [...r, ...allActs(x).filter(a => a.loy != null && !a.manual && !actCondOk(a, x, o)).map(l56Free)]; } catch (e) { console.error(e); } return r; }; }
+{ const _ua56 = userActivate; userActivate = function (c, act, force) { return act && act.loy != null && l56Any(c) ? _ua56.call(this, c, l56Free(act), force) : _ua56.apply(this, arguments); }; }
+// bots: at the end of the turn of another player, the first ability that adds loyalty
+function l56BotAnyTurn(o) {
+  for (const x of permsOf(o)) {
+    if (!l56Any(x)) continue; const act = allActs(x).find(a => a.loy > 0 && !a.manual && a.ops.length && !actCondOk(a, x, o)); if (!act) continue;
+    x.cnt.loy = (x.cnt.loy || 0) + act.loy; x.loyTurn = l56T(); x26MarkAct(act, x); log(`${pn(o)} activa ${cn(x)} al final del turno de ${pn(G.active)}.`);
+    fxEv('activate', { c: x, ctl: o }); runOpsAI(act.ops, { seat: o, src: x }); sba();
+  }
+}
+
+/* ---------- Teferi, Time Raveler: the opponents cast spells only when they could cast a sorcery ---------- */
+const l56Raveler = s => (G && G.p[s] ? oppsOf(s).filter(alive).flatMap(o => permsOf(o)).find(x => AB(x).l56SorcOnly) || null : null);
+const l56Locked = s => (G && G.p[s] && !(G.active === s && (G.phase === 'main' || G.phase === 'post')) ? l56Raveler(s) : null);
+{ const _uro56 = userResponseOpts; userResponseOpts = function (o) { const r = _uro56.apply(this, arguments); return l56Ok(l56Locked, o) ? r.filter(x => x.zone === 'bf') : r; }; }
+{ const _fc56 = fullCost; fullCost = function (c, s) { const r = _fc56.apply(this, arguments); return r && c && c.zone !== 'bf' && isBotSeat(s) && l56Ok(l56Locked, s) ? Object.assign({}, r, { generic: 999 }) : r; }; }
+{ const _fw56 = fowOk; fowOk = function (o) { return l56Ok(l56Locked, o) ? false : _fw56.apply(this, arguments); }; }
+{ const _cs56 = castSpell; castSpell = async function (s, c) {
+  const tf = l56Ok(l56Locked, s);
+  if (tf) { log(`${cn(tf)}: ${pn(s)} solo puede lanzar hechizos cuando podría lanzar un conjuro; ${cn(c)} no se lanza.`); if (!isBotSeat(s)) asSeat(s, () => toast('Teferi, Time Raveler: solo puedes lanzar hechizos cuando podrías lanzar un conjuro.', true)); return false; }
+  return __R(ME, G, await _cs56.apply(this, arguments));
+}; }
+// people: before paying (Teferi, and the legendary sorceries, CR 205.4e)
+const l56LegOk = (s, c) => !(/\blegendary\b/i.test(D(c).type_line || '') && /\bsorcery\b/i.test(D(c).type_line || '')) || permsOf(s).some(x => (isCreature(x) || isPW(x)) && /\blegendary\b/i.test(D(x).type_line || '') && !x.x26NoLegend);
+{ const _up56 = userPlay; userPlay = async function (c) {
+  if (G && c && !isType(c, 'land')) {
+    if (l56Ok(l56Locked, ME)) { toast('Teferi, Time Raveler: solo puedes lanzar hechizos cuando podrías lanzar un conjuro.', true); return; }
+    if (l56Ok(l56LegOk, ME, c) === false) { toast('Un conjuro legendario solo se puede lanzar si controlas una criatura o un planeswalker legendario.', true); return; }
+  }
+  return __R(ME, G, await _up56.apply(this, arguments));
+}; }
 </script>
 
 <script src="/config.js"></script>
