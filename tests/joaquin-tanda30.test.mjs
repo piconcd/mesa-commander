@@ -22,7 +22,7 @@ test('the five decks of Joaquín are in the group «joaquin», each with 100 car
     assert.equal(count(cmd) + count(deck), 100, p.name);
   }
   assert.match(l[2].text, /1 Herald's Horn/); assert.match(l[4].text, /1 The Ozolith/); assert.ok(l.every(p => !/\([A-Z0-9]{3,4}\) \d|\*F\*/.test(p.text)), 'no set codes in the lists');
-  assert.equal(PRESET_DECKS.filter(p => p.group === 'piconcd').length, 13, 'the decks of Picón CD');
+  assert.equal(PRESET_DECKS.filter(p => p.group === 'piconcd').length, 14, 'the decks of Picón CD');
 });
 
 test('the sentences of these decks are read whole', () => {

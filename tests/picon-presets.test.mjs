@@ -14,11 +14,12 @@ function slice(from, to) {
 
 const PRESET_DECKS = new Function(slice('const PRESET_DECKS = [', '\n];') + '\n];\nreturn PRESET_DECKS;')();
 
-test('the thirteen decks of Picón CD are in the group «piconcd», each with 100 cards', () => {
+test('the fourteen decks of Picón CD are in the group «piconcd», each with 100 cards', () => {
   const picon = PRESET_DECKS.filter(p => p.group === 'piconcd');
-  assert.equal(picon.length, 13);
+  assert.equal(picon.length, 14);
   assert.ok(picon.some(p => p.id === 'p-eowyn'), 'the Éowyn deck that was already in the app is his too');
   assert.match(picon.find(p => p.id === 'p-picon-guff')?.text || '', /^Commander\n1 Commodore Guff\n\nDeck\n/, 'the planeswalkers deck');
+  assert.match(picon.find(p => p.id === 'p-picon-villanos')?.text || '', /^Commander\n1 Doctor Doom, King of Latveria\n\nDeck\n/, 'the villains deck');
   assert.equal(new Set(PRESET_DECKS.map(p => p.id)).size, PRESET_DECKS.length, 'no repeated ids');
   for (const p of picon) {
     const [cmdPart, deckPart] = p.text.split('\n\nDeck\n');
