@@ -81,11 +81,24 @@
       }
       return issues;
     }
+    // Every new match draws the decks of the bots at random, without repeating
+    // one: «Bot Simic», «Bot Gruul», «Bot Orzhov», «Bot Izzet». A seat without a
+    // connected player is played by a bot (netStartGame turns it into one).
+    function centralRandomBots(){
+      const bots=SEAT_IDS.filter(k=>{const st=NET.lobby[k];return st.kind!=='friend'||!st.pid||!st.online;});
+      const decks=shuffle([...SAMPLE_DECKS]);
+      bots.forEach((k,i)=>{
+        const deck=decks[i%decks.length];
+        SEATS[k]={...SEATS[k],name:'Bot '+deck.name.split('·').pop().trim(),deck:deck.id};
+      });
+      store.set('mpc.seats',SEATS);
+    }
     async function mcStartWithOracle(link){
       if(preparingRules)return;
       preparingRules=true;
       const signature=mcDeckSignature(), originals=new Map();
       try{
+        centralRandomBots(); // before gameSeats(): the Oracle texts are prepared for these decks
         const seats=NET.gameSeats().map((st,k)=>k>0&&!NET.lobby[k].online?{...st,deck:SEATS[k].deck}:st);
         const decks=seats.map(st=>getDeck(st.deck));
         const names=[...new Set(decks.flatMap(d=>[...d.cmd,...d.list.map(x=>x.n)]))];
