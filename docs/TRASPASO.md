@@ -60,6 +60,8 @@ Están agrupados por apartados en el selector de mazos (`group`):
 Para añadir un mazo: una línea más en `PRESET_DECKS` con `id` único (`p-…`), `name`, `group` y `text` en formato
 `"Commander\n1 Nombre\n\nDeck\n1 Carta\n…"` (100 cartas contando el comandante; las cartas de dos caras se escriben `Cara A / Cara B`).
 La prueba `tests/new-decks-tanda35.test.mjs` comprueba a qué apartado va cada `id`: si creas un apartado nuevo, actualízala.
+Para cambiar cartas de un mazo basta con editar su `text` sin tocar el `id`: `syncPresets` pone al día la copia guardada en el
+navegador de cada jugador (que es la que se juega) cuando vuelve a abrir la página. Los mazos importados a mano no se tocan.
 Para quitar un mazo de las instalaciones ya existentes se usa `RETIRED_PRESETS`.
 
 ### Precons oficiales (`PRECON_CATALOG`, tanda 43)

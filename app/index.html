@@ -787,9 +787,42 @@ const PRESET_DECKS = [
    (so they work on any computer). Skips decks already imported by hand with the same commander and nearly the same list
    (not the decks of the app or its precons: «Villanos» shares 86 % of its cards with «Doom Prevails»). */
 let presetBusy = false;
+/* The decks of the app are saved in the browser of each player, and that copy is the one sent to the matches. When the list
+   of a deck changes in PRESET_DECKS, its saved copy (same id) is brought up to date; decks imported by hand are not touched.
+   If a new card cannot be fetched, the old list stays whole and it is tried again the next time the app opens.
+   «src» is the mark of the text a copy comes from (Scryfall may name a card in another way than the text). */
+const presetSrc = p => p.text.length + ':' + [...p.text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+async function syncPresets() {
+  const front = n => keyName(String(n).split(' // ')[0].split(' / ')[0]), names = []; let marked = false;
+  const sign = (cmd, list) => { const q = {}; for (const x of list) q[front(x.n)] = (q[front(x.n)] || 0) + x.q; return JSON.stringify([cmd.map(front).sort(), Object.entries(q).sort((a, b) => a[0] < b[0] ? -1 : 1)]); };
+  for (const p of PRESET_DECKS) {
+    const at = p ? DECKS.findIndex(d => d && d.id === p.id && d.list && d.cmd) : -1; if (at < 0) continue;
+    const old = DECKS[at], src = presetSrc(p); if (old.src === src) continue;
+    const parsed = parseDecklist(p.text), want = parsed.cards.map(x => ({ n: x.name, q: x.q }));
+    if (sign(parsed.cmds, want) === sign(old.cmd, old.list)) { old.src = src; marked = true; continue; }
+    const have = {}; for (const [n, d] of Object.entries(old.defs || {})) if (d && d.type_line !== 'Carta sin datos') have[front(n)] = [n, d];
+    const need = [...new Set([...parsed.cmds, ...want.map(x => x.n)])].filter(n => !have[front(n)]);
+    if (need.length) {
+      if (!DB.online && !DB.bulk) continue;
+      const { defs } = __R(ME, G, await resolveNames(need));
+      if (need.some(n => !defs[keyName(n)])) continue;
+      cacheDefs(defs); for (const n of need) { const d = defs[keyName(n)]; have[front(n)] = [d.name, d]; }
+    }
+    const defs = {}, use = n => { const [k, d] = have[front(n)]; defs[k] = d; return k; };
+    const cmd = parsed.cmds.map(use), list = want.map(x => ({ n: use(x.n), q: x.q }));
+    const i = DECKS.indexOf(old); if (i < 0) continue; // deleted while the cards were being fetched
+    if (sign(cmd, list) === sign(old.cmd, old.list)) { old.src = src; marked = true; continue; } // same cards, named in another way
+    DECKS[i] = { ...old, cmd, list, defs, src }; names.push(old.name); store.set('mpc.decks', DECKS);
+    if (NET.mode === 'client' && NET.joinInfo && NET.joinInfo.deckId === p.id) { if (NET.link && NET.link.open) netSendDeck(); else NET.deckStale = true; } // the table had the old list
+  }
+  if (marked) store.set('mpc.decks', DECKS);
+  if (names.length) { toast(`Lista de cartas actualizada: ${names.map(esc).join(', ')}.`); if (UI.modalKind === 'decks') openDecks(); }
+  return names.length;
+}
 async function installPresets(force) {
   if (presetBusy) return 0; presetBusy = true; let added = 0, waiting = false;
   try {
+    try { __R(ME, G, await syncPresets()); } catch (e) { console.warn('syncPresets', e); }
     const done = new Set(force ? [] : store.get('mpc.presetsDone', []));
     // «Villanos» was skipped, and noted as done, where the precon «Doom Prevails» was installed: look at it once more
     if (!store.get('mpc.presetsRetry1', false)) done.delete('p-picon-villanos');
@@ -810,7 +843,7 @@ async function installPresets(force) {
       for (const x of parsed.cards) { const d = defs[keyName(x.name)]; const n = d ? d.name : x.name; listMap.set(n, (listMap.get(n) || 0) + x.q); byName[n] = d || placeholderDef(n); }
       const cmd = parsed.cmds.map(n => (defs[keyName(n)] || {}).name || n); cmd.forEach(n => { byName[n] = defs[keyName(n)] || placeholderDef(n); });
       const list = [...listMap.entries()].map(([n, q]) => ({ n, q: cmd.includes(n) ? q - 1 : q })).filter(x => x.q > 0);
-      DECKS.push({ id: p.id, name: p.name, preset: true, cmd, list, defs: byName }); added++; done.add(p.id);
+      DECKS.push({ id: p.id, name: p.name, preset: true, cmd, list, defs: byName, src: presetSrc(p) }); added++; done.add(p.id);
       store.set('mpc.decks', DECKS);
     }
     store.set('mpc.presetsDone', [...done]);
@@ -8105,7 +8138,7 @@ function netSendDeck() {
   NET.link.send({ t: 'deck', deck: { name: d.name, cmd: d.cmd, list: d.list, defs: d.defs } });
 }
 function netClientMsg(m) {
-  if (m.t === 'welcome') { NET.seat = m.seat; NET.hostName = m.host || ''; NET.code = m.code || NET.code; if (!m.started) netSendDeck(); netRenderOnline(); netChip(); }
+  if (m.t === 'welcome') { NET.seat = m.seat; NET.hostName = m.host || ''; NET.code = m.code || NET.code; if (!m.started || NET.deckStale) { NET.deckStale = false; netSendDeck(); } netRenderOnline(); netChip(); }
   else if (m.t === 'reject' && NET.auto) { const l = NET.link; NET.link = null; if (l) { l.onclose = null; l.close(); } netAutoFailed(); }
   else if (m.t === 'reject') { NET.err = m.why || 'La sala no te ha dejado entrar.'; NET.status = ''; NET.joinInfo = null; const l = NET.link; NET.link = null; if (l) { l.onclose = null; l.close(); } if (NET.sig) NET.sig.close(); NET.sig = null; NET.mode = null; netRenderOnline(); netChip(); }
   else if (m.t === 'lobby') { NET.seats = m.seats; netRenderOnline(); }
