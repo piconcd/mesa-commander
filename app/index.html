@@ -784,19 +784,22 @@ const PRESET_DECKS = [
   { id: "p-cdh-pantlaza", name: "Pantlaza, Sun-Favored", group: "CDH", text: "Commander\n1 Pantlaza, Sun-Favored\n\nDeck\n1 Akroma's Will\n1 Apex Altisaur\n1 Arcane Signet\n1 Atzocan Seer\n1 Bonehoard Dracosaur\n1 Bronzebeak Foragers\n1 Canopy Vista\n1 Cavern of Souls\n1 Chandra's Ignition\n1 Cinder Glade\n1 Clifftop Retreat\n1 Command Tower\n1 Cultivate\n1 Curious Altisaur\n1 Descendants' Path\n1 Earthshaker Dreadmaw\n1 Elemental Bond\n1 Ephemerate\n1 Etali, Primal Conqueror / Etali, Primal Sickness\n1 Etali, Primal Storm\n1 Evolving Wilds\n1 Exotic Orchard\n1 Farseek\n7 Forest\n1 Fortified Village\n1 From the Rubble\n1 Furycalm Snarl\n1 Game Trail\n1 Garruk's Uprising\n1 Generous Gift\n1 Ghalta and Mavren\n1 Ghalta, Primal Hunger\n1 Ghalta, Stampede Tyrant\n1 Gishath, Sun's Avatar\n1 Heroic Intervention\n1 Hulking Raptor\n1 Hunting Velociraptor\n1 Jetmir's Garden\n1 Jungle Shrine\n1 Kessig Wolf Run\n1 Kinjalli's Sunwing\n1 Marauding Raptor\n1 Monster Manual / Zoological Study\n1 Mosswort Bridge\n5 Mountain\n1 Nature's Lore\n1 Otepec Huntmaster\n1 Path of Ancestry\n1 Path to Exile\n4 Plains\n1 Quartzwood Crasher\n1 Rampant Growth\n1 Regal Behemoth\n1 Regisaur Alpha\n1 Return of the Wildspeaker\n1 Rhythm of the Wild\n1 Ripjaw Raptor\n1 Rishkar's Expertise\n1 Rogue's Passage\n1 Runic Armasaur\n1 Sacred Foundry\n1 Savage Order\n1 Scion of Calamity\n1 Secluded Courtyard\n1 Sol Ring\n1 Stomping Ground\n1 Sunfrill Imitator\n1 Swords to Plowshares\n1 Temple Altisaur\n1 Temple Garden\n1 The Great Henge\n1 The Skullspore Nexus\n1 Thrashing Brontodon\n1 Thunderherd Migration\n1 Topiary Stomper\n1 Trumpeting Carnosaur\n1 Unclaimed Territory\n1 Urza's Incubator\n1 Vaultborn Tyrant\n1 Verdant Sun's Avatar\n1 Wakening Sun's Avatar\n1 Wayward Swordtooth\n1 Welcome to . . . / Jurassic Park\n1 Wrathful Raptors\n1 Zacama, Primal Calamity\n1 Zetalpa, Primal Dawn" },
 ];
 /* Installs the decks above into the saved decks the first time the app opens with a Scryfall connection
-   (so they work on any computer). Skips decks already imported with the same commander and nearly the same list. */
+   (so they work on any computer). Skips decks already imported by hand with the same commander and nearly the same list
+   (not the decks of the app or its precons: «Villanos» shares 86 % of its cards with «Doom Prevails»). */
 let presetBusy = false;
 async function installPresets(force) {
   if (presetBusy) return 0; presetBusy = true; let added = 0, waiting = false;
   try {
     const done = new Set(force ? [] : store.get('mpc.presetsDone', []));
+    // «Villanos» was skipped, and noted as done, where the precon «Doom Prevails» was installed: look at it once more
+    if (!store.get('mpc.presetsRetry1', false)) done.delete('p-picon-villanos');
     for (const p of PRESET_DECKS) {
       if (!p) continue;
       if (done.has(p.id) || DECKS.some(d => d.id === p.id)) { done.add(p.id); continue; }
       const parsed = parseDecklist(p.text); const names = [...new Set([...parsed.cards.map(x => x.name), ...parsed.cmds])];
       {
         const pk = new Set(names.map(keyName));
-        const dup = DECKS.find(d => d.cmd.some(c => parsed.cmds.some(n => keyName(n) === keyName(c))) && d.list.filter(x => pk.has(keyName(x.n))).length >= 0.8 * Math.min(d.list.length, parsed.cards.length));
+        const dup = DECKS.find(d => !d.preset && d.cmd.some(c => parsed.cmds.some(n => keyName(n) === keyName(c))) && d.list.filter(x => pk.has(keyName(x.n))).length >= 0.8 * Math.min(d.list.length, parsed.cards.length));
         if (dup) { done.add(p.id); continue; }
       }
       if (!DB.online && !DB.bulk) { waiting = true; break; }
@@ -811,6 +814,7 @@ async function installPresets(force) {
       store.set('mpc.decks', DECKS);
     }
     store.set('mpc.presetsDone', [...done]);
+    if (!waiting) store.set('mpc.presetsRetry1', true);
     if (dedupeDecks()) { if (UI.modalKind === 'decks') openDecks(); }
   } catch (e) { console.warn('installPresets', e); }
   finally { presetBusy = false; }
